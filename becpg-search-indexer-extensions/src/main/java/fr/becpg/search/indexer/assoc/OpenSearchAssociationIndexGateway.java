@@ -91,6 +91,8 @@ public class OpenSearchAssociationIndexGateway implements AssociationIndexGatewa
     private static final int STATUS_NOT_FOUND = 404;
     private static final String DOCUMENT_MISSING = "document_missing_exception";
     private static final Set<String> PERMANENT_MAPPING_ERRORS = Set.of("illegal_argument_exception", "mapper_parsing_exception");
+    private static final String TOTAL_FIELDS_LIMIT_SETTING = "index.mapping.total_fields.limit";
+    private static final String UUID_SETTING = "index.uuid";
     private static final String IDENTITY_SEPARATOR = "@";
     private static final String IDENTITY_JOINER = ",";
 
@@ -120,7 +122,9 @@ public class OpenSearchAssociationIndexGateway implements AssociationIndexGatewa
 
     @Override
     public long readTotalFieldsLimit(String index) throws IOException {
-        GetIndicesSettingsRequest request = GetIndicesSettingsRequest.of(builder -> builder.index(index).includeDefaults(true));
+        // Only the one setting: the typed client cannot read back the custom analyzers of the Alfresco index.
+        GetIndicesSettingsRequest request = GetIndicesSettingsRequest.of(builder -> builder.index(index).includeDefaults(true)
+                .name(TOTAL_FIELDS_LIMIT_SETTING));
         long limit = 0;
         try {
             for (IndexState state : client.indices().getSettings(request).result().values()) {
@@ -152,7 +156,7 @@ public class OpenSearchAssociationIndexGateway implements AssociationIndexGatewa
 
     @Override
     public String readIndexIdentity(String index) throws IOException {
-        GetIndicesSettingsRequest request = GetIndicesSettingsRequest.of(builder -> builder.index(index));
+        GetIndicesSettingsRequest request = GetIndicesSettingsRequest.of(builder -> builder.index(index).name(UUID_SETTING));
         Set<String> identities = new TreeSet<>();
         for (Map.Entry<String, IndexState> entry : client.indices().getSettings(request).result().entrySet()) {
             identities.add(entry.getKey() + IDENTITY_SEPARATOR + uuidOf(entry.getValue().settings()));
