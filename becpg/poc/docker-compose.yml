@@ -63,8 +63,9 @@ services:
       discovery.type: single-node
       DISABLE_SECURITY_PLUGIN: "true"
       DISABLE_INSTALL_DEMO_CONFIG: "true"
-      OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g"
-    mem_limit: 2g
+      OPENSEARCH_JAVA_OPTS: "-Xms2g -Xmx2g"
+    # 1 GB of heap tripped the parent circuit breaker (HTTP 429) during a full reindex of the IT data
+    mem_limit: 3g
     # No memlock limit: rootless Docker (bench-host) refuses to raise it, and memory locking is off by default.
     ulimits:
       nofile:
@@ -86,7 +87,7 @@ services:
       opensearch:
         condition: service_healthy
     environment:
-      JAVA_OPTS: "-Xms256m -Xmx768m"
+      JAVA_OPTS: "-Xms256m -Xmx1g"
       SPRING_DATASOURCE_URL: "jdbc:mysql://becpg-db:3306/db?useSSL=false&allowPublicKeyRetrieval=true"
       SPRING_DATASOURCE_USERNAME: ${BECPG_DB_USER:-becpg}
       SPRING_DATASOURCE_PASSWORD: ${BECPG_DB_PASSWORD:-becpg}
@@ -100,7 +101,13 @@ services:
       # is filtered out and every beCPG property dropped. Generated from the beCPG content models.
       ALFRESCO_REINDEX_PREFIXESFILE: file:/opt/becpg/becpg-prefixes.json
       ALFRESCO_REINDEX_CONTINUOUS_SEEDFROMEARLIEST: "true"
-    mem_limit: 1g
+      BECPG_ADMIN_SECRET: ${BECPG_ADMIN_SECRET:-poc-secret}
+      BECPG_ADMIN_READ_USER: read
+      BECPG_ADMIN_READ_PASSWORD: ${BECPG_ADMIN_READ_PASSWORD:-read}
+      BECPG_ADMIN_ADMIN_USER: admin
+      BECPG_ADMIN_ADMIN_PASSWORD: ${BECPG_ADMIN_ADMIN_PASSWORD:-admin}
+    # The upstream 1g limit was reached (1017 MiB) during the full reindex
+    mem_limit: 1536m
     ports:
       - "8095:8080"
     # The MySQL driver is GPL and cannot be bundled in this LGPL image: it is mounted, as upstream
