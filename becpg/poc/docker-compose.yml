@@ -92,6 +92,8 @@ services:
 
   becpg-search-indexer:
     image: becpg/becpg-search-indexer:poc
+    # The indexer exits when the repository schema does not exist yet (first start on an empty database)
+    restart: on-failure
     depends_on:
       opensearch:
         condition: service_healthy
