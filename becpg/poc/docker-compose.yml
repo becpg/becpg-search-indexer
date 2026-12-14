@@ -17,6 +17,8 @@ volumes:
   opensearch_data:
 
 services:
+  # alfresco.cross.locale.datatype.N enables the exact term search ("=field:value") per data type, as the
+  # Solr shared.properties did: without it AFTS refuses "=" on text and mltext properties.
   becpg:
     extends:
       file: ${BECPG_COMPOSE}
@@ -33,6 +35,8 @@ services:
         -Delasticsearch.createIndexIfNotExists=true
         -Delasticsearch.indexName=becpg
         -Delasticsearch.archive.indexName=becpg-archive
+        -Dalfresco.cross.locale.datatype.0={http://www.alfresco.org/model/dictionary/1.0}text
+        -Dalfresco.cross.locale.datatype.1={http://www.alfresco.org/model/dictionary/1.0}mltext
     mem_limit: 5g
     depends_on: !override
       - becpg-db
