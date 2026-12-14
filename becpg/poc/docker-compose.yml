@@ -64,6 +64,10 @@ services:
       DISABLE_SECURITY_PLUGIN: "true"
       DISABLE_INSTALL_DEMO_CONFIG: "true"
       OPENSEARCH_JAVA_OPTS: "-Xms2g -Xmx2g"
+      # The upstream update scripts embed the field names, so every distinct field set is a new script:
+      # the default cache (100) and rate (75/5m) refuse updates during a reindex ("failed to execute script").
+      script.context.update.cache_max_size: "5000"
+      script.context.update.max_compilations_rate: "10000/1m"
     # 1 GB of heap tripped the parent circuit breaker (HTTP 429) during a full reindex of the IT data
     mem_limit: 3g
     # No memlock limit: rootless Docker (bench-host) refuses to raise it, and memory locking is off by default.
