@@ -63,6 +63,7 @@
         <module>alfresco-search-opensearch-client</module>
         <module>alfresco-search-opensearch-client-test</module>
         <module>alfresco-search-reindexing-core</module>
+        <module>becpg-search-indexer-extensions</module>
         <module>alfresco-elasticsearch-batch-indexing</module>
         <module>alfresco-elasticsearch-batch-indexing-distribution</module>
     </modules>
