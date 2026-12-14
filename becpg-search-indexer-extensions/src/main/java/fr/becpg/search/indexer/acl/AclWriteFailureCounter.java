@@ -28,6 +28,8 @@ package fr.becpg.search.indexer.acl;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.alfresco.reindexing.writers.BulkItemFailureListener;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Counts the documents the ACL tracker failed to write, for the status API and for the tracker itself.
@@ -43,6 +45,8 @@ import org.alfresco.reindexing.writers.BulkItemFailureListener;
  */
 public class AclWriteFailureCounter {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(AclWriteFailureCounter.class);
+
     private final AtomicLong failures = new AtomicLong();
 
     /**
@@ -55,6 +59,7 @@ public class AclWriteFailureCounter {
     public BulkItemFailureListener listenerDelegatingTo(BulkItemFailureListener deadLetterListener) {
         return (dbId, nodeRef, sourceCommitTimeMs, errorType, errorReason) -> {
             failures.incrementAndGet();
+            LOGGER.warn("ACL reindex of node {} refused by the search engine: {} {}", dbId, errorType, errorReason);
             if (deadLetterListener != null) {
                 deadLetterListener.onBulkItemFailure(dbId, nodeRef, sourceCommitTimeMs, errorType, errorReason);
             }
