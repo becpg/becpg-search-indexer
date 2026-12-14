@@ -96,6 +96,10 @@ services:
       ALFRESCO_REPOSITORY_URL: http://becpg:8080/alfresco
       ALFRESCO_ACCEPTEDCONTENTMEDIATYPESCACHE_BASEURL: http://alfresco-transform-core-aio:8090/transform/config
       ALFRESCO_CONTENT_TRANSFORM_SHAREDSECRET: ${BECPG_SEARCH_SECRET:-changethatsecret}
+      # Upstream only knows the Alfresco namespaces: without the beCPG ones every bcpg/pjt/qa... node
+      # is filtered out and every beCPG property dropped. Generated from the beCPG content models.
+      ALFRESCO_REINDEX_PREFIXESFILE: file:/opt/becpg/becpg-prefixes.json
+      ALFRESCO_REINDEX_CONTINUOUS_SEEDFROMEARLIEST: "true"
     mem_limit: 1g
     ports:
       - "8095:8080"
@@ -103,3 +107,4 @@ services:
     # intends for any driver other than PostgreSQL (fetch it with ./fetch-db-driver.sh).
     volumes:
       - ./db-drivers:/opt/db-drivers:ro
+      - ./config:/opt/becpg:ro
