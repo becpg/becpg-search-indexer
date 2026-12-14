@@ -63,13 +63,14 @@ services:
       discovery.type: single-node
       DISABLE_SECURITY_PLUGIN: "true"
       DISABLE_INSTALL_DEMO_CONFIG: "true"
-      OPENSEARCH_JAVA_OPTS: "-Xms2g -Xmx2g"
+      OPENSEARCH_JAVA_OPTS: "-Xms4g -Xmx4g"
       # The upstream update scripts embed the field names, so every distinct field set is a new script:
       # the default cache (100) and rate (75/5m) refuse updates during a reindex ("failed to execute script").
       script.context.update.cache_max_size: "5000"
       script.context.update.max_compilations_rate: "10000/1m"
-    # 1 GB of heap tripped the parent circuit breaker (HTTP 429) during a full reindex of the IT data
-    mem_limit: 3g
+    # The parent circuit breaker answered HTTP 429 with 1 GB of heap, and still 1305 times with 2 GB while the
+    # repository initialised: the upstream scripted upserts reload the whole document, text included.
+    mem_limit: 5g
     # No memlock limit: rootless Docker (bench-host) refuses to raise it, and memory locking is off by default.
     ulimits:
       nofile:
@@ -105,6 +106,8 @@ services:
       # is filtered out and every beCPG property dropped. Generated from the beCPG content models.
       ALFRESCO_REINDEX_PREFIXESFILE: file:/opt/becpg/becpg-prefixes.json
       ALFRESCO_REINDEX_CONTINUOUS_SEEDFROMEARLIEST: "true"
+      # 16 concurrent content updates by default: each one is a scripted update of a whole document
+      ALFRESCO_CONTENT_TRANSFORM_WRITECONCURRENCY: "4"
       BECPG_ADMIN_SECRET: ${BECPG_ADMIN_SECRET:-poc-secret}
       BECPG_ADMIN_READ_USER: read
       BECPG_ADMIN_READ_PASSWORD: ${BECPG_ADMIN_READ_PASSWORD:-read}
