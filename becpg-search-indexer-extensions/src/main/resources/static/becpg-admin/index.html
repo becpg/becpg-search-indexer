@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>beCPG Search Indexer</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>beCPG Search Indexer</h1>
+    <div class="topbar-info">
+      <span id="refresh-info" class="muted">Loading...</span>
+      <label class="toggle"><input type="checkbox" id="auto-refresh" checked> Auto-refresh (5 s)</label>
+      <span id="whoami" class="badge"></span>
+    </div>
+  </header>
+
+  <main>
+    <div id="banner" class="banner" hidden></div>
+
+    <section class="card">
+      <h2>Cell</h2>
+      <div class="table-wrap">
+        <table id="cell-table">
+          <thead>
+            <tr>
+              <th>Instance</th>
+              <th>State</th>
+              <th class="num">Lag</th>
+              <th class="num">Tx remaining</th>
+              <th class="num">Outbox / ACL / Embedding</th>
+              <th class="num">DLQ</th>
+              <th class="num">Docs</th>
+              <th class="num">Size</th>
+              <th>Cluster</th>
+              <th>Last error</th>
+            </tr>
+          </thead>
+          <tbody id="cell-rows">
+            <tr><td colspan="10" class="muted">No data yet</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" id="detail" hidden>
+      <div class="detail-head">
+        <h2 id="detail-title">Instance</h2>
+        <span id="detail-state" class="state"></span>
+      </div>
+
+      <div class="detail-grid">
+        <div>
+          <h3>Lag (last 10 minutes)</h3>
+          <canvas id="lag-chart" width="480" height="120" aria-label="Lag history"></canvas>
+          <p class="muted small" id="lag-caption"></p>
+        </div>
+        <div>
+          <h3>Details</h3>
+          <dl id="detail-list" class="kv"></dl>
+        </div>
+      </div>
+
+      <div id="actions" class="actions" hidden>
+        <h3>Actions</h3>
+        <div class="action-row">
+          <button type="button" data-action="pause">Pause</button>
+          <button type="button" data-action="resume">Resume</button>
+          <button type="button" data-action="replay-dlq">Replay DLQ</button>
+          <span class="reindex">
+            <input type="datetime-local" id="reindex-from" step="1" aria-label="Reindex from (UTC)">
+            <span class="muted small">UTC</span>
+            <button type="button" data-action="reindex-from">Reindex from</button>
+          </span>
+        </div>
+        <div id="confirm" class="confirm" hidden>
+          <span id="confirm-text"></span>
+          <button type="button" id="confirm-yes" class="danger">Confirm</button>
+          <button type="button" id="confirm-no">Cancel</button>
+        </div>
+        <p id="action-result" class="small" aria-live="polite"></p>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
