@@ -28,6 +28,8 @@ DEFAULT_EXCLUDED_ROOTS = [
     "{http://www.bcpg.fr/model/ecm/1.0}changeOrderListItem",
     "{http://www.bcpg.fr/model/publication/1.0}pubChannelList",
     "{http://www.bcpg.fr/model/quality/1.0}qualityListItem",
+    "{http://www.bcpg.fr/model/survey/1.0}surveyList",
+    "{http://www.bcpg.fr/model/becpg/1.0}regulatoryScoreList",
 ]
 
 # becpg-config-plm.properties, beCPG.solr.enableIndexForTypes (exact types, not their subtypes)

@@ -19,6 +19,7 @@ bcpg:physicoChemList
 bcpg:priceList
 bcpg:productListItem
 bcpg:productSpecCompatibilityList
+bcpg:regulatoryScoreList
 bcpg:reqCtrlList
 bcpg:svhcList
 bcpg:toxList
@@ -52,3 +53,4 @@ qa:samplingDefList
 qa:samplingList
 qa:stockList
 smp:sampleList
+survey:surveyList
