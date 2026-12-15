@@ -58,13 +58,15 @@ class AdminApiControllerTest {
     private final AwaitService awaitService = mock(AwaitService.class);
     private final AdminActionService actionService = mock(AdminActionService.class);
     private final CycleTrigger cycleTrigger = mock(CycleTrigger.class);
+    private final InstanceDirectory directory = new SingleInstanceDirectory(
+            new InstanceServices("inst1", statusService, awaitService, cycleTrigger, actionService), "becpg", null);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         AdminProperties properties = new AdminProperties();
         properties.setSecret(SECRET);
-        mvc = MockMvcBuilders.standaloneSetup(new AdminApiController(statusService, awaitService, actionService, cycleTrigger))
+        mvc = MockMvcBuilders.standaloneSetup(new AdminApiController(directory))
                 .addFilters(new AdminAccessFilter(properties))
                 .build();
     }
@@ -123,7 +125,7 @@ class AdminApiControllerTest {
 
     @Test
     void actionWithoutAuthenticatedCallerIsRefusedByTheController() throws Exception {
-        MockMvc unfiltered = MockMvcBuilders.standaloneSetup(new AdminApiController(statusService, awaitService, actionService, cycleTrigger))
+        MockMvc unfiltered = MockMvcBuilders.standaloneSetup(new AdminApiController(directory))
                 .build();
 
         unfiltered.perform(post("/becpg/api/v1/actions").contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"pause\"}"))
@@ -134,7 +136,7 @@ class AdminApiControllerTest {
 
     @Test
     void actionWithReadRoleIsRefusedByTheController() throws Exception {
-        MockMvc unfiltered = MockMvcBuilders.standaloneSetup(new AdminApiController(statusService, awaitService, actionService, cycleTrigger))
+        MockMvc unfiltered = MockMvcBuilders.standaloneSetup(new AdminApiController(directory))
                 .build();
 
         unfiltered.perform(post("/becpg/api/v1/actions").contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"pause\"}")

@@ -31,16 +31,20 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.env.MapPropertySource;
 
 import fr.becpg.search.indexer.BecpgIndexerAutoConfiguration;
+import fr.becpg.search.indexer.admin.AdminApiController;
+import fr.becpg.search.indexer.admin.AdminWebConfiguration;
 
 /**
  * Entry point of the multi-instance indexer: one process indexing every Alfresco repository of the registry ({@code becpg.indexer.multi-instance.registry-file}), each in its own child context (see {@code becpg/docs/multi-instance.md}).
  * <p>
- * The parent holds no Alfresco bean: it serves HTTP (admin API and UI), owns the only OpenSearch client and runs the registry loader. Start it instead of {@code BatchIndexingApp}, for instance with {@code java -Dloader.main=fr.becpg.search.indexer.multiinstance.BecpgMultiInstanceIndexerApp -cp app.jar org.springframework.boot.loader.launch.PropertiesLauncher}. The single-instance application stays the default and is not affected.
+ * The parent holds no Alfresco bean: it serves HTTP (admin API and UI for every child, see {@link AdminApiController}), owns the only OpenSearch client and runs the registry loader. Start it instead of {@code BatchIndexingApp}, for instance with {@code java -Dloader.main=fr.becpg.search.indexer.multiinstance.BecpgMultiInstanceIndexerApp -cp app.jar org.springframework.boot.loader.launch.PropertiesLauncher}. The single-instance application stays the default and is not affected.
  */
 @SpringBootApplication(exclude = {DataSourceAutoConfiguration.class, BecpgIndexerAutoConfiguration.class})
+@Import({AdminWebConfiguration.class, AdminApiController.class})
 public class BecpgMultiInstanceIndexerApp {
 
     private static final String PARENT_PROPERTY_SOURCE = "becpg-multi-instance-parent";

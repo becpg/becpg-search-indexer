@@ -33,16 +33,14 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.Ordered;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import fr.becpg.search.indexer.acl.AclChangeTrackingService;
 
 /**
- * Wires the beCPG admin API and UI. Switched off with {@code becpg.admin.enabled=false}.
+ * Wires the beCPG admin services of one indexed instance (status, await, poke, actions). Switched off with {@code becpg.admin.enabled=false}. The HTTP side lives in {@link AdminWebConfiguration} and {@link AdminApiController}.
  * <p>
  * The beans are declared here rather than annotated, so that the whole feature follows this single condition; only {@link AdminApiController} is component-scanned, and it carries the same condition.
  */
@@ -50,10 +48,6 @@ import fr.becpg.search.indexer.acl.AclChangeTrackingService;
 @ConditionalOnProperty(prefix = AdminProperties.PREFIX, name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(AdminProperties.class)
 public class AdminConfiguration {
-
-    private static final String API_URL_PATTERN = "/becpg/*";
-    private static final String UI_URL_PATTERN = AdminAccessFilter.UI_PATH_PREFIX + "/*";
-    private static final String UI_ROOT_URL_PATTERN = AdminAccessFilter.UI_PATH_PREFIX;
 
     /** Not exposed as a bean, so that it can never clash with a clock defined by another extension. */
     private static final Clock CLOCK = Clock.systemUTC();
@@ -230,17 +224,30 @@ public class AdminConfiguration {
     }
 
     /**
-     * Declares the {@link FilterRegistrationBean} of the admin feature.
+     * Declares the {@link InstanceServices} of this application, the single instance it indexes.
      *
+     * @param properties the admin settings, giving the instance id
      * @return the bean
      */
     @Bean
-    public FilterRegistrationBean<AdminAccessFilter> becpgAdminAccessFilter(AdminProperties properties) {
-        FilterRegistrationBean<AdminAccessFilter> registration =
-                new FilterRegistrationBean<>(new AdminAccessFilter(properties));
-        registration.addUrlPatterns(API_URL_PATTERN, UI_URL_PATTERN, UI_ROOT_URL_PATTERN);
-        registration.setAsyncSupported(true);
-        registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 10);
-        return registration;
+    public InstanceServices becpgInstanceServices(AdminProperties properties, StatusService becpgStatusService,
+            AwaitService becpgAwaitService, CycleTrigger becpgCycleTrigger, AdminActionService becpgAdminActionService) {
+        return new InstanceServices(properties.getInstanceId(), becpgStatusService, becpgAwaitService, becpgCycleTrigger,
+                becpgAdminActionService);
+    }
+
+    /**
+     * Declares the {@link InstanceDirectory} of the single-instance application: its own admin services.
+     *
+     * @param becpgInstanceServices the admin services of this application
+     * @param becpgAdminIndexNames the index names
+     * @param repositoryUrl the repository base URL
+     * @return the bean
+     */
+    @Bean
+    public InstanceDirectory becpgInstanceDirectory(InstanceServices becpgInstanceServices, IndexNames becpgAdminIndexNames,
+            @Value("${alfresco.repository.url:}") String repositoryUrl) {
+        return new SingleInstanceDirectory(becpgInstanceServices, becpgAdminIndexNames.contentIndex(),
+                repositoryUrl.isBlank() ? null : repositoryUrl);
     }
 }

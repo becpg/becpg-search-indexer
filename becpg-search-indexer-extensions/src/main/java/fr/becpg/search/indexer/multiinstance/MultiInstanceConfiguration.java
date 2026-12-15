@@ -41,8 +41,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.util.ClassUtils;
 
+import fr.becpg.search.indexer.admin.InstanceDirectory;
+
 /**
- * Beans of the multi-instance parent process: the registry loader, the life cycle manager and the child factory.
+ * Beans of the multi-instance parent process: the registry loader, the life cycle manager, the child factory and the instance directory of the admin API.
  * <p>
  * Only {@link BecpgMultiInstanceIndexerApp} scans this package: the single-instance application never creates these beans.
  */
@@ -101,6 +103,19 @@ public class MultiInstanceConfiguration {
                 new InstanceRegistryParser(), becpgInstanceLifecycleManager, CLOCK);
         loader.start(properties.getPollInterval());
         return loader;
+    }
+
+    /**
+     * @param becpgInstanceLifecycleManager the children
+     * @param becpgInstanceRegistryLoader the registry health
+     * @param properties the multi-instance settings, giving the default instance
+     * @return the instances served by the admin API
+     */
+    @Bean
+    public InstanceDirectory becpgMultiInstanceDirectory(InstanceLifecycleManager becpgInstanceLifecycleManager,
+            InstanceRegistryLoader becpgInstanceRegistryLoader, MultiInstanceProperties properties) {
+        return new MultiInstanceDirectory(becpgInstanceLifecycleManager, becpgInstanceRegistryLoader,
+                properties.getDefaultInstance());
     }
 
     private static ExecutorService lifecycleExecutor(int parallelism) {
