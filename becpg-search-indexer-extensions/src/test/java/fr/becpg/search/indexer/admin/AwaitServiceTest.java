@@ -33,13 +33,16 @@ import static org.mockito.Mockito.atMostOnce;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,6 +55,7 @@ class AwaitServiceTest {
     private static final String INDEX = "alfresco";
     private static final long NOW = 1_000_000L;
     private static final long RESULT_WAIT_MS = 2_000L;
+    private static final long UPSTREAM_POLLING_INTERVAL_MS = 2_000L;
 
     private final WatermarkReader reader = mock(WatermarkReader.class);
     private final SearchEngineProbe searchEngine = mock(SearchEngineProbe.class);
@@ -63,7 +67,7 @@ class AwaitServiceTest {
     @BeforeEach
     void setUp() {
         settings = new AdminProperties.Await();
-        settings.setClockSkewMargin(Duration.ofSeconds(2));
+        settings.setMargin(Duration.ofSeconds(2));
         settings.setMaxConcurrent(1);
         settings.setDefaultTimeout(Duration.ofSeconds(30));
         settings.setMaxTimeout(Duration.ofSeconds(60));
@@ -174,6 +178,52 @@ class AwaitServiceTest {
     }
 
     @Test
+    void requestsACycleOnceTheMarginHasPassed() throws Exception {
+        CycleTrigger trigger = mock(CycleTrigger.class);
+        AwaitService poking = new AwaitService(settings, sourcesWith(trigger), clock);
+        when(reader.read()).thenReturn(Optional.empty());
+        try {
+            poking.await(NOW, 10_000L);
+            poking.tick();
+            verify(trigger, never()).poke();
+
+            clock.advance(2_001L);
+            poking.tick();
+            poking.tick();
+
+            verify(trigger, times(1)).poke();
+        } finally {
+            poking.shutdown();
+        }
+    }
+
+    @Test
+    void answersWellBeforeTheUpstreamPollingInterval() throws Exception {
+        AtomicLong cycleStart = new AtomicLong();
+        CycleTrigger trigger = () -> {
+            cycleStart.set(System.currentTimeMillis());
+            return CycleTrigger.PokeOutcome.TRIGGERED;
+        };
+        settings.setMargin(Duration.ofMillis(50));
+        settings.setPollInterval(Duration.ofMillis(100));
+        AwaitService realTime = new AwaitService(settings, sourcesWith(trigger), Clock.systemUTC());
+        when(reader.read()).thenAnswer(invocation -> Optional.of(watermark(cycleStart.get())));
+        realTime.start();
+        try {
+            long start = System.currentTimeMillis();
+            DeferredResult<ResponseEntity<AwaitResponse>> result = realTime.await(start - 100L, 10_000L);
+
+            ResponseEntity<AwaitResponse> response = resultOf(result);
+
+            assertTrue(response.getBody().indexed());
+            assertTrue(System.currentTimeMillis() - start < UPSTREAM_POLLING_INTERVAL_MS / 2,
+                    "answered after " + (System.currentTimeMillis() - start) + " ms");
+        } finally {
+            realTime.shutdown();
+        }
+    }
+
+    @Test
     void capsAndDefaultsTimeout() {
         assertEquals(30_000L, service.effectiveTimeout(null));
         assertEquals(30_000L, service.effectiveTimeout(0L));
@@ -193,6 +243,10 @@ class AwaitServiceTest {
         }
         assertTrue(result.hasResult());
         return (ResponseEntity<AwaitResponse>) result.getResult();
+    }
+
+    private AwaitSources sourcesWith(CycleTrigger trigger) {
+        return new AwaitSources(reader, searchEngine, statusService, INDEX, AclTrackerView.NONE, trigger);
     }
 
     private static IndexerWatermark watermark(long anchor) {

@@ -110,4 +110,25 @@ class AwaitRegistryTest {
 
         assertEquals(1, registry.size());
     }
+
+    @Test
+    void needsACycleOnceACycleStartedNowWouldCoverTheCommit() {
+        registry.tryRegister(new AwaitRegistry.Waiter<>(10_000L, 10_100L, 60_000L, "a"));
+
+        assertFalse(registry.needsCycle(Long.MIN_VALUE, 10_900L, 1_000L));
+        assertTrue(registry.needsCycle(Long.MIN_VALUE, 11_001L, 1_000L));
+    }
+
+    @Test
+    void needsNoNewCycleOnceOneWasRequestedAfterTheCommit() {
+        registry.tryRegister(new AwaitRegistry.Waiter<>(10_000L, 10_100L, 60_000L, "a"));
+
+        assertFalse(registry.needsCycle(11_050L, 11_200L, 1_000L));
+        assertTrue(registry.needsCycle(11_000L, 11_200L, 1_000L));
+    }
+
+    @Test
+    void needsNoCycleWithoutWaiter() {
+        assertFalse(registry.needsCycle(Long.MIN_VALUE, 11_200L, 1_000L));
+    }
 }

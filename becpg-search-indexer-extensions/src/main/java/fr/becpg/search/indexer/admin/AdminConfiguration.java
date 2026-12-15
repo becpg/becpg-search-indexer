@@ -200,10 +200,21 @@ public class AdminConfiguration {
     @Bean(initMethod = "start", destroyMethod = "shutdown")
     public AwaitService becpgAwaitService(AdminProperties properties, WatermarkReader becpgWatermarkReader,
             SearchEngineProbe becpgSearchEngineProbe, StatusService becpgStatusService,
-            IndexNames becpgAdminIndexNames, AclTrackerView becpgAclTrackerView) {
+            IndexNames becpgAdminIndexNames, AclTrackerView becpgAclTrackerView, CycleTrigger becpgCycleTrigger) {
         AwaitSources sources = new AwaitSources(becpgWatermarkReader, becpgSearchEngineProbe, becpgStatusService,
-                becpgAdminIndexNames.contentIndex(), becpgAclTrackerView);
+                becpgAdminIndexNames.contentIndex(), becpgAclTrackerView, becpgCycleTrigger);
         return new AwaitService(properties.getAwait(), sources, CLOCK);
+    }
+
+    /**
+     * Declares the {@link CycleTrigger} of the admin feature, behind {@code POST /becpg/api/v1/poke} and the await.
+     *
+     * @return the bean
+     */
+    @Bean
+    public CycleTrigger becpgCycleTrigger(UpstreamIndexerBridge becpgUpstreamIndexerBridge) {
+        return new CoalescingCycleTrigger(
+                () -> becpgUpstreamIndexerBridge.continuousService().flatMap(ReflectiveCycleScheduler::of));
     }
 
     /**

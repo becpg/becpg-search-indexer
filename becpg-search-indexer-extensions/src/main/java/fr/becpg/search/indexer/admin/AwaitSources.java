@@ -33,9 +33,24 @@ package fr.becpg.search.indexer.admin;
  * @param statusService the status, for the lag reported on timeout
  * @param contentIndex the node index name
  * @param aclTracker the ACL tracker, {@link AclTrackerView#NONE} when there is none
+ * @param cycleTrigger runs a continuous indexing cycle now, {@link CycleTrigger#NONE} when there is none
  */
 public record AwaitSources(WatermarkReader watermarkReader, SearchEngineProbe searchEngine,
-        StatusService statusService, String contentIndex, AclTrackerView aclTracker) {
+        StatusService statusService, String contentIndex, AclTrackerView aclTracker, CycleTrigger cycleTrigger) {
+
+    /**
+     * Sources without cycle trigger.
+     *
+     * @param watermarkReader the watermark document
+     * @param searchEngine the OpenSearch probe used to refresh the node index
+     * @param statusService the status, for the lag reported on timeout
+     * @param contentIndex the node index name
+     * @param aclTracker the ACL tracker, {@link AclTrackerView#NONE} when there is none
+     */
+    public AwaitSources(WatermarkReader watermarkReader, SearchEngineProbe searchEngine, StatusService statusService,
+            String contentIndex, AclTrackerView aclTracker) {
+        this(watermarkReader, searchEngine, statusService, contentIndex, aclTracker, CycleTrigger.NONE);
+    }
 
     /**
      * Sources without ACL tracker.

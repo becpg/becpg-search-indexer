@@ -57,13 +57,14 @@ class AdminApiControllerTest {
     private final StatusService statusService = mock(StatusService.class);
     private final AwaitService awaitService = mock(AwaitService.class);
     private final AdminActionService actionService = mock(AdminActionService.class);
+    private final CycleTrigger cycleTrigger = mock(CycleTrigger.class);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         AdminProperties properties = new AdminProperties();
         properties.setSecret(SECRET);
-        mvc = MockMvcBuilders.standaloneSetup(new AdminApiController(statusService, awaitService, actionService))
+        mvc = MockMvcBuilders.standaloneSetup(new AdminApiController(statusService, awaitService, actionService, cycleTrigger))
                 .addFilters(new AdminAccessFilter(properties))
                 .build();
     }
@@ -122,7 +123,7 @@ class AdminApiControllerTest {
 
     @Test
     void actionWithoutAuthenticatedCallerIsRefusedByTheController() throws Exception {
-        MockMvc unfiltered = MockMvcBuilders.standaloneSetup(new AdminApiController(statusService, awaitService, actionService))
+        MockMvc unfiltered = MockMvcBuilders.standaloneSetup(new AdminApiController(statusService, awaitService, actionService, cycleTrigger))
                 .build();
 
         unfiltered.perform(post("/becpg/api/v1/actions").contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"pause\"}"))
@@ -133,13 +134,36 @@ class AdminApiControllerTest {
 
     @Test
     void actionWithReadRoleIsRefusedByTheController() throws Exception {
-        MockMvc unfiltered = MockMvcBuilders.standaloneSetup(new AdminApiController(statusService, awaitService, actionService))
+        MockMvc unfiltered = MockMvcBuilders.standaloneSetup(new AdminApiController(statusService, awaitService, actionService, cycleTrigger))
                 .build();
 
         unfiltered.perform(post("/becpg/api/v1/actions").contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"pause\"}")
                         .requestAttr(AdminPrincipal.REQUEST_ATTRIBUTE, new AdminPrincipal("reader", AdminRole.READ)))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(actionService);
+    }
+
+    @Test
+    void pokeQueuesACycle() throws Exception {
+        when(cycleTrigger.poke()).thenReturn(CycleTrigger.PokeOutcome.TRIGGERED);
+
+        mvc.perform(post("/becpg/api/v1/poke").header(AdminAccessFilter.SECRET_HEADER, SECRET))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.outcome").value("TRIGGERED"));
+    }
+
+    @Test
+    void pokeWithoutContinuousIndexingIsUnavailable() throws Exception {
+        when(cycleTrigger.poke()).thenReturn(CycleTrigger.PokeOutcome.UNAVAILABLE);
+
+        mvc.perform(post("/becpg/api/v1/poke").header(AdminAccessFilter.SECRET_HEADER, SECRET))
+                .andExpect(status().isServiceUnavailable());
+    }
+
+    @Test
+    void pokeWithoutSecretIsRefused() throws Exception {
+        mvc.perform(post("/becpg/api/v1/poke")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(cycleTrigger);
     }
 
     @Test

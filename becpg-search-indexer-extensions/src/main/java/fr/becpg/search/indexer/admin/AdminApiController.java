@@ -45,6 +45,7 @@ import org.springframework.web.context.request.async.DeferredResult;
  * <ul>
  * <li>{@code GET /becpg/api/v1/status}: status of every indexed instance (read by becpg-monitors and the UI);</li>
  * <li>{@code GET /becpg/api/v1/await?commitTime=&timeoutMs=}: long-poll until a commit time is indexed (waitForIndex);</li>
+ * <li>{@code POST /becpg/api/v1/poke}: run a continuous indexing cycle now, admin role only (the shared secret);</li>
  * <li>{@code POST /becpg/api/v1/actions}: operator actions, admin role only;</li>
  * <li>{@code GET /becpg/api/v1/whoami}: the caller and its role, for the UI.</li>
  * </ul>
@@ -63,6 +64,7 @@ public class AdminApiController {
     private final StatusService statusService;
     private final AwaitService awaitService;
     private final AdminActionService actionService;
+    private final CycleTrigger cycleTrigger;
 
     /**
      * Creates the controller.
@@ -70,12 +72,14 @@ public class AdminApiController {
      * @param statusService the status
      * @param awaitService the long-poll
      * @param actionService the operator actions
+     * @param cycleTrigger runs a continuous indexing cycle now
      */
     public AdminApiController(StatusService statusService, AwaitService awaitService,
-            AdminActionService actionService) {
+            AdminActionService actionService, CycleTrigger cycleTrigger) {
         this.statusService = statusService;
         this.awaitService = awaitService;
         this.actionService = actionService;
+        this.cycleTrigger = cycleTrigger;
     }
 
     /**
@@ -109,6 +113,27 @@ public class AdminApiController {
             return refused;
         }
         return awaitService.await(commitTime, timeoutMs);
+    }
+
+    /**
+     * Runs a continuous indexing cycle as soon as the running one, if any, ends, instead of waiting for the polling delay. Concurrent requests share the queued cycle.
+     *
+     * @param httpRequest the HTTP request, carrying the caller
+     * @return 202 when a cycle is queued, 503 when there is no running continuous indexing
+     */
+    @PostMapping(API_BASE + "/poke")
+    public ResponseEntity<PokeResponse> poke(HttpServletRequest httpRequest) {
+        Optional<AdminPrincipal> principal = AdminPrincipal.authenticated(httpRequest);
+        if (principal.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        if (!principal.get().role().canRunActions()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        CycleTrigger.PokeOutcome outcome = cycleTrigger.poke();
+        HttpStatus status = outcome == CycleTrigger.PokeOutcome.UNAVAILABLE ? HttpStatus.SERVICE_UNAVAILABLE
+                : HttpStatus.ACCEPTED;
+        return ResponseEntity.status(status).body(new PokeResponse(outcome));
     }
 
     /**

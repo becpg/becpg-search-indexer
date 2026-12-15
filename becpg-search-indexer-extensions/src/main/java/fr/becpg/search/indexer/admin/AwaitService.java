@@ -43,6 +43,8 @@ import org.springframework.web.context.request.async.DeferredResult;
  * Long-poll behind {@code GET /becpg/api/v1/await}: answers once the upstream watermark has passed a repository commit time.
  * <p>
  * Requests are parked as {@link DeferredResult}s, so no servlet thread is held while waiting. A single scheduler thread reads the watermark once per poll interval for all pending requests (and not at all when none is pending), refreshes the node index once for every request satisfied by the same read, and answers the expired ones with 408. A request never triggers a read or a refresh of its own: whatever the request rate, the cluster sees at most one watermark read and one refresh per poll interval. The number of pending requests is capped; above the cap the endpoint answers 429. A commit time that is not positive or lies more than a day ahead is refused with 400.
+ * <p>
+ * The wait does not depend on the polling delay of the continuous indexing: as soon as a cycle started now would cover a pending request (its commit time plus the margin has passed), the poll asks the {@link CycleTrigger} for a cycle, at most once per such moment, and the request is answered at the first poll after that cycle advanced the watermark.
  */
 public class AwaitService {
 
@@ -61,6 +63,7 @@ public class AwaitService {
     private final Clock clock;
     private final AwaitRegistry<DeferredResult<ResponseEntity<AwaitResponse>>> registry;
     private final AtomicLong lastWatermark = new AtomicLong(NO_WATERMARK);
+    private final AtomicLong lastCycleRequest = new AtomicLong(Long.MIN_VALUE);
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, THREAD_NAME);
         thread.setDaemon(true);
@@ -153,11 +156,23 @@ public class AwaitService {
             long now = clock.millis();
             AwaitRegistry.Resolution<DeferredResult<ResponseEntity<AwaitResponse>>> resolution =
                     registry.resolve(new AwaitRegistry.Progress(readWatermark(), sources.aclTracker()::isCaughtUpTo), now,
-                            settings.getClockSkewMargin().toMillis());
+                            settings.getMargin().toMillis());
             answerIndexed(resolution, now);
             resolution.expired().forEach(waiter -> answerTimeout(waiter, now));
+            requestCycleIfNeeded(now);
         } catch (RuntimeException e) {
             LOGGER.warn("Await poll failed: {}", e.getMessage(), e);
+        }
+    }
+
+    private void requestCycleIfNeeded(long now) {
+        if (!registry.needsCycle(lastCycleRequest.get(), now, settings.getMargin().toMillis())) {
+            return;
+        }
+        lastCycleRequest.set(now);
+        CycleTrigger.PokeOutcome outcome = sources.cycleTrigger().poke();
+        if (LOGGER.isDebugEnabled()) {
+            LOGGER.debug("Cycle requested for {} pending await requests: {}", registry.size(), outcome);
         }
     }
 

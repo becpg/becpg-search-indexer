@@ -140,8 +140,8 @@ public class AdminProperties {
         private int maxConcurrent = 200;
         private Duration defaultTimeout = Duration.ofSeconds(30);
         private Duration maxTimeout = Duration.ofSeconds(120);
-        private Duration pollInterval = Duration.ofSeconds(1);
-        private Duration clockSkewMargin = Duration.ofSeconds(2);
+        private Duration pollInterval = Duration.ofMillis(100);
+        private Duration margin = Duration.ofSeconds(1);
 
         public int getMaxConcurrent() {
             return maxConcurrent;
@@ -175,12 +175,38 @@ public class AdminProperties {
             this.pollInterval = pollInterval;
         }
 
-        public Duration getClockSkewMargin() {
-            return clockSkewMargin;
+        /**
+         * @return the safety margin added to each awaited commit time, for the clock skew between the repository and the indexer
+         */
+        public Duration getMargin() {
+            return margin;
         }
 
+        /**
+         * @param margin the safety margin added to each awaited commit time ({@code becpg.admin.await.margin})
+         */
+        public void setMargin(Duration margin) {
+            this.margin = margin;
+        }
+
+        /**
+         * @return the safety margin
+         * @deprecated use {@link #getMargin()}
+         */
+        @Deprecated
+        public Duration getClockSkewMargin() {
+            return margin;
+        }
+
+        /**
+         * Former name of {@code becpg.admin.await.margin}, still bound.
+         *
+         * @param clockSkewMargin the safety margin
+         * @deprecated use {@link #setMargin(Duration)}
+         */
+        @Deprecated
         public void setClockSkewMargin(Duration clockSkewMargin) {
-            this.clockSkewMargin = clockSkewMargin;
+            this.margin = clockSkewMargin;
         }
     }
 

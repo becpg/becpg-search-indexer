@@ -122,6 +122,24 @@ public class AwaitRegistry<T> {
     }
 
     /**
+     * Tells whether a pending waiter needs a cycle started after the last cycle request: a cycle started now would cover it, and the last request was made before it could.
+     *
+     * @param lastRequestMs when a cycle was last requested
+     * @param nowMs the current time
+     * @param marginMs the safety margin added to each commit time
+     * @return {@code true} when a cycle should be requested now
+     */
+    public synchronized boolean needsCycle(long lastRequestMs, long nowMs, long marginMs) {
+        for (Waiter<T> waiter : waiters) {
+            long coveredAfter = waiter.coveredAfter(marginMs);
+            if (coveredAfter < nowMs && lastRequestMs <= coveredAfter) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * One pending request.
      *
      * @param commitTime the repository commit time to wait for, in epoch milliseconds
@@ -140,7 +158,15 @@ public class AwaitRegistry<T> {
          * @return {@code true} once the watermark is after the commit time plus the margin and after the request arrived
          */
         public boolean isSatisfiedBy(long watermark, long marginMs) {
-            return watermark > Math.max(commitTime + marginMs, registeredAtMs);
+            return watermark > coveredAfter(marginMs);
+        }
+
+        /**
+         * @param marginMs the safety margin
+         * @return the time after which a watermark covers this commit time; a cycle started later produces one
+         */
+        public long coveredAfter(long marginMs) {
+            return Math.max(commitTime + marginMs, registeredAtMs);
         }
     }
 
