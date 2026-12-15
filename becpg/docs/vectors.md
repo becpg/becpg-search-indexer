@@ -1,0 +1,156 @@
+# Entity vectors and hybrid search (L7)
+
+Package `fr.becpg.search.indexer.embedding` (indexer), endpoint `POST /internal/ai/embed` (becpg-ai), hybrid AI search
+in the repository (`fr.becpg.repo.search.hybrid`, becpg 26.3). **Everything is off by default**: with the default
+configuration no bean of the package exists, the step writer is not decorated, the index mapping is not touched, becpg-ai
+is never called and the repository sends exactly the same requests as before.
+
+## Index contract
+
+On the document of an entity (one of `becpg.embedding.entity-types`):
+
+| Field | Mapping | Content |
+|---|---|---|
+| `emb` | `knn_vector`, dimension `becpg.embedding.dimension` (768), `method: hnsw`, `engine: faiss`, `space_type: innerproduct`, `m` 16, `ef_construction` 128, `encoder: sq / fp16` | L2-normalised vector of the consolidated text |
+| `emb_model` | `keyword` | model that computed the vector, as answered by becpg-ai (`google_ai_gemini:gemini-embedding-2`) |
+| `emb_hash` | `keyword`, not indexed | SHA-256 of the consolidated text |
+
+The vectors are normalised on both sides (indexer and repository), so the inner product is the cosine similarity: it is
+the space every Faiss version of OpenSearch 2.x supports. The `fp16` scalar quantisation (Faiss SQ, OpenSearch 2.13+)
+halves the memory of the graph for a recall loss below one point on text embeddings; OpenSearch 2.19 has no int8
+quantisation for Faiss (int8 exists for the Lucene engine only), so fp16 is the default (`becpg.embedding.encoder=none`
+keeps 32-bit floats).
+
+### Consolidated text
+
+One line per property that has a value, `<localName>: <values>`, in the configured order, cut at
+`becpg.embedding.max-text-length` characters. Default fields (`becpg.embedding.text-fields`):
+
+| Property | Why |
+|---|---|
+| `cm:name`, `cm:title` | what users type first |
+| `bcpg:legalName`, `bcpg:pluralLegalName` | the regulatory name, often the most descriptive one |
+| `bcpg:code`, `bcpg:erpCode` | identifiers: a query naming them lands close to the entity (the repository also puts an exact match first) |
+| `cm:description`, `bcpg:productComments` | free text describing the product or partner |
+
+Multilingual properties are read as the upstream indexer stores them (one value, by locale priority). Associations and
+list values are not in the text: the document holds node references, not labels. Values are read from the document the
+upstream writers just indexed (one `mget`), never from the database.
+
+## How it runs
+
+1. A `writer` decoration lets the upstream writers (and the other beCPG decorations) index the chunk, then offers the ids
+   of the created or updated documents of the entity types to a bounded, de-duplicating queue
+   (`becpg.embedding.queue-capacity`). When the queue is full the step waits at most `becpg.embedding.offer-timeout-ms`
+   (0 by default: never) and leaves the rest out, counted and logged: the lexical indexing is never slowed down by
+   becpg-ai. A left-out entity gets its vector with its next change.
+2. The `becpg-embedding` worker thread, before its first batch, checks that the cluster has the `opensearch-knn` plugin and
+   that the content index has `index.knn: true`. When either is missing it logs **one ERROR**, empties and disables the
+   queue and stops; the indexing goes on unchanged.
+3. It then takes up to `becpg.embedding.batch-size` documents, maps the three fields once per concrete index (same
+   registrar as the data lists: name + UUID checked every `identity-check-interval-ms`; a refused mapping disables the
+   vectors), reads the text fields and `emb_hash`/`emb_model`, and sends to becpg-ai only the texts whose fingerprint
+   changed, or whose vector comes from another model than the one becpg-ai last answered with.
+4. The vectors are normalised and written with `doc` partial updates (no script).
+5. A transient failure (search engine or becpg-ai unreachable, HTTP 5xx or 429) is retried up to
+   `becpg.embedding.max-attempts` times, with a pause doubling from `initial-backoff-ms` to `max-backoff-ms`; a refusal
+   (other 4xx, wrong count or dimension of vectors) is not retried. In both cases the entities keep their previous
+   vector until their next change.
+
+`embeddingBacklog` in `GET /becpg/api/v1/status` is the number of documents waiting (queue plus the batch in progress),
+`null` when the vectors are disabled.
+
+## becpg-ai endpoint
+
+`POST /internal/ai/embed`, `{"texts": [...]}` → `{"model", "dimension", "vectors"}` (one vector per text, same order).
+400 on an empty batch, more than `ai.internal.embed.max-batch-size` (64) texts, a blank text or a text longer than
+`ai.internal.embed.max-text-length` (8192); 503 without embedding model; 502 when the provider fails. Authentication on
+its own stateless chain: the service token `ai.internal.auth.token` as the whole `Authorization` header value (indexer),
+or the user's beCPG ticket (`BECPG_TICKET`, repository). The model is
+`fr.becpg.ai.embedding.TextEmbeddingService.model` (default `google_ai_gemini:gemini-embedding-2`), the dimension
+`ai.internal.embed.dimension` (768), requested from the provider.
+
+## Hybrid AI search (repository)
+
+With `becpg.search.hybrid.enabled=true` and the Elasticsearch subsystem, `/becpg/remote/ai/search?query=<plain text>`
+(no AFTS field syntax, no advanced criteria body) runs:
+
+1. the lexical search exactly as before;
+2. a k-NN search through the same subsystem path (`BeCPGQueryBuilder.andKnn`): the subsystem query (AFTS type and
+   exclusions, permissions, alive and tenant filters) becomes the `filter` of the `knn` query, so the k-NN candidates are
+   filtered by ACL, tenant and type inside the graph search (efficient filtering, not post-filtering);
+3. a reciprocal rank fusion of both rankings (`1 / (rank-constant + rank)`), then the entities whose code, ERP code or
+   EAN equals the query are put first.
+
+The query vector comes from becpg-ai with the user's ticket. When becpg-ai cannot be reached, the lexical result is
+returned unchanged.
+
+## Settings
+
+| Property | Default | |
+|---|---|---|
+| `becpg.embedding.enabled` | `false` | entity vectors |
+| `becpg.embedding.ai-url` | empty | becpg-ai base URL |
+| `becpg.embedding.ai-token` | empty | becpg-ai `ai.internal.auth.token` |
+| `becpg.embedding.dimension` | 768 | must equal `ai.internal.embed.dimension` |
+| `becpg.embedding.entity-types` | finished, semi-finished, local semi-finished, raw material, packaging material, packaging kit, resource, supplier, client, specification | |
+| `becpg.embedding.text-fields` | see above | |
+| `becpg.embedding.max-text-length` | 4000 | characters |
+| `becpg.embedding.batch-size` | 32 | texts per becpg-ai request |
+| `becpg.embedding.queue-capacity` | 20000 | documents waiting |
+| `becpg.embedding.offer-timeout-ms` | 0 | back-pressure on the step when the queue is full |
+| `becpg.embedding.poll-interval-ms` | 1000 | |
+| `becpg.embedding.request-timeout-ms` | 30000 | |
+| `becpg.embedding.max-attempts` | 5 | |
+| `becpg.embedding.initial-backoff-ms` / `max-backoff-ms` | 1000 / 60000 | |
+| `becpg.embedding.encoder` | `fp16` | `none` for 32-bit floats |
+| `becpg.embedding.hnsw-m` / `hnsw-ef-construction` | 16 / 128 | |
+| `becpg.embedding.identity-check-interval-ms` | 60000 | |
+
+Repository (`alfresco-global.properties`): `becpg.search.hybrid.enabled=false`, `becpg.search.hybrid.k=50`,
+`becpg.search.hybrid.rank-constant=60`, `becpg.search.hybrid.exact-match-fields=bcpg:code,bcpg:erpCode,bcpg:eanCode`;
+the becpg-ai URL is the existing `beCPG.ai.serverUrl`.
+
+## How to enable
+
+1. **OpenSearch with the k-NN plugin.** The low-memory POC image `becpg/poc/opensearch-slim` removes every plugin: the
+   vectors cannot be used with it (the worker logs one ERROR and switches itself off). Use the standard
+   `opensearchproject/opensearch:2.19.x` image, or add `opensearch-knn` to the slim one.
+2. **`index.knn: true` on the content index.** It is a static setting and the repository creates the index, so install
+   an index template **before** the index is created (on an existing index: recreate it and reindex):
+
+   ```
+   PUT _index_template/becpg-knn
+   { "index_patterns": ["alfresco"], "priority": 500,
+     "template": { "settings": { "index.knn": true } } }
+   ```
+3. **becpg-ai**: set `ai.internal.auth.token` (a long random secret) and check that the embedding model has a provider
+   key; give the same token to the indexer (`becpg.embedding.ai-token`) with `becpg.embedding.ai-url`.
+4. Indexer: `becpg.embedding.enabled=true`. Existing entities get their vector when they change; for a full backfill run
+   a reindex (the fingerprint makes a second pass free).
+5. Repository: `becpg.search.hybrid.enabled=true` (Elasticsearch subsystem only; ignored on Solr).
+6. Measure with `becpg/poc/recall-bench.py` (lexical, knn, hybrid recall@k on a queries file) before switching on in
+   production.
+
+## Sizing
+
+Faiss HNSW keeps the graph off-heap, in the k-NN native memory (`knn.memory.circuit_breaker.limit`, 50 % of the memory
+left to the JVM by default). Estimate: `1.1 × (bytes per component × dimension + 8 × m) × documents`.
+
+| Per 100 000 entities, 768 dimensions, m = 16 | Native memory | Disk (graph + `_source`) |
+|---|---|---|
+| fp16 (default) | about 185 MB | about 0.2 GB graph + about 0.4 GB of vectors in `_source` (compressed) |
+| fp32 (`encoder=none`) | about 350 MB | about 0.35 GB graph + the same `_source` |
+
+becpg-ai: one request per 32 changed entities; a full backfill of 100 000 entities is about 3 100 requests and, with
+about 60 tokens per text, 6 million embedding tokens. These calls are not metered per user in becpg-ai (no user call
+owns them).
+
+## Limits
+
+- Field security rules: the vector mixes the text fields; the hybrid search applies the same "queried fields readable"
+  filter as the lexical one, but a user who may not read `cm:description` can still find an entity through words of its
+  description. Remove from `text-fields` any property protected by field security on an instance.
+- A model change is detected after the first batch answered by the new model; until every entity has changed or been
+  reindexed, vectors of two models coexist (compare `emb_model`).
+- The bench reads the index directly (no permission filter).
