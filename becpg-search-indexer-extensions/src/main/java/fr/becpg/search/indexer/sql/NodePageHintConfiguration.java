@@ -25,6 +25,17 @@
  */
 package fr.becpg.search.indexer.sql;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Set;
+
+import org.alfresco.database.connector.AlfrescoMetadataRepository;
+import org.alfresco.database.connector.JdbcMetadataRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -32,38 +43,92 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 /**
- * Puts {@link HintingDataSource} behind every {@link JdbcTemplate}, which is what the upstream database connector reads
- * the nodes with. On by default, off with {@code becpg.indexing.node-page-hint.enabled=false} (MySQL only: the hints
- * are MySQL 8 optimizer hints, ignored as comments elsewhere).
+ * Gives the upstream database connector a {@link HintingNamedParameterJdbcTemplate}. On by default, off with
+ * {@code becpg.indexing.node-page-hint.enabled=false} (MySQL 8 optimizer hints, plain comments for other databases).
  * <p>
- * Installed once every singleton exists rather than by a bean post-processor: the {@code jdbcTemplate} bean is created
- * before the post-processors are registered. The connector keeps the same template instance and reads its data source
- * on every statement, so the jobs started after the context refresh go through the hints.
+ * The connector repository is hidden behind its transaction and retry decorators, and its beans are created before
+ * the post-processors are registered: once every singleton exists, the decorators are walked down to the
+ * {@link JdbcMetadataRepository} and its named parameter template is replaced, keeping the same JDBC template so that
+ * the statements stay in the transaction the decorators open.
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "becpg.indexing.node-page-hint", name = "enabled", matchIfMissing = true)
 public class NodePageHintConfiguration {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(NodePageHintConfiguration.class);
+    private static final String TEMPLATE_FIELD = "jdbcTemplate";
+    private static final String UPSTREAM_PACKAGE = "org.alfresco.";
+    private static final int MAX_DEPTH = 6;
 
     /**
-     * @param templates the JDBC templates of the application
-     * @return the installer of the hinting data source
+     * @param repositories the connector repositories of the application
+     * @return the installer of the hinting template
      */
     @Bean
-    public SmartInitializingSingleton becpgNodePageHintInstaller(ObjectProvider<JdbcTemplate> templates) {
+    public SmartInitializingSingleton becpgNodePageHintInstaller(ObjectProvider<AlfrescoMetadataRepository> repositories) {
         return () -> {
+            Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());
             int installed = 0;
-            for (JdbcTemplate template : templates) {
-                if (template.getDataSource() != null && !(template.getDataSource() instanceof HintingDataSource)) {
-                    template.setDataSource(new HintingDataSource(template.getDataSource()));
-                    installed++;
+            for (AlfrescoMetadataRepository repository : repositories) {
+                installed += install(repository, visited, 0);
+            }
+            LOGGER.info("MySQL node page hints installed on {} metadata repository(ies)", installed);
+        };
+    }
+
+    static int install(Object candidate, Set<Object> visited, int depth) {
+        if (candidate == null || depth > MAX_DEPTH || !visited.add(candidate)) {
+            return 0;
+        }
+        if (candidate instanceof JdbcMetadataRepository repository) {
+            return hint(repository);
+        }
+        if (Proxy.isProxyClass(candidate.getClass())) {
+            return install(Proxy.getInvocationHandler(candidate), visited, depth + 1);
+        }
+        int installed = 0;
+        for (Object delegate : upstreamFieldValues(candidate)) {
+            installed += install(delegate, visited, depth + 1);
+        }
+        return installed;
+    }
+
+    private static int hint(JdbcMetadataRepository repository) {
+        NamedParameterJdbcTemplate current = (NamedParameterJdbcTemplate) readField(repository, JdbcMetadataRepository.class,
+                TEMPLATE_FIELD);
+        if (current == null || current instanceof HintingNamedParameterJdbcTemplate) {
+            return 0;
+        }
+        repository.setJdbcTemplate(new HintingNamedParameterJdbcTemplate(current.getJdbcOperations()));
+        return 1;
+    }
+
+    private static List<Object> upstreamFieldValues(Object candidate) {
+        List<Object> values = new ArrayList<>();
+        for (Class<?> type = candidate.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+            for (Field field : type.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers()) && !field.getType().isPrimitive()) {
+                    Object value = readField(candidate, type, field.getName());
+                    if (value != null && (Proxy.isProxyClass(value.getClass()) || value.getClass().getName().startsWith(UPSTREAM_PACKAGE))) {
+                        values.add(value);
+                    }
                 }
             }
-            LOGGER.info("MySQL node page hints installed on {} JDBC template(s)", installed);
-        };
+        }
+        return values;
+    }
+
+    private static Object readField(Object target, Class<?> owner, String name) {
+        try {
+            Field field = owner.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(target);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            LOGGER.debug("Cannot read {}.{}: {}", owner.getName(), name, e.getMessage());
+            return null;
+        }
     }
 }

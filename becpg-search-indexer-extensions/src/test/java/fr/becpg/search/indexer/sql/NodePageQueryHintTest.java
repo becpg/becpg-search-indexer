@@ -28,17 +28,11 @@ package fr.becpg.search.indexer.sql;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import java.sql.Connection;
-import java.sql.SQLException;
-
-import javax.sql.DataSource;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcOperations;
 
 class NodePageQueryHintTest {
 
@@ -66,14 +60,10 @@ class NodePageQueryHintTest {
     }
 
     @Test
-    void theConnectionsPrepareTheHintedStatement() throws SQLException {
-        DataSource target = mock(DataSource.class);
-        Connection connection = mock(Connection.class);
-        when(target.getConnection()).thenReturn(connection);
-        when(connection.prepareStatement(anyString())).thenReturn(null);
+    void theNamedParameterTemplateParsesTheHintedStatement() {
+        HintingNamedParameterJdbcTemplate template = new HintingNamedParameterJdbcTemplate(mock(JdbcOperations.class));
 
-        new HintingDataSource(target).getConnection().prepareStatement(BY_ID);
-
-        verify(connection).prepareStatement(NodePageQueryHint.apply(BY_ID));
+        assertTrue(template.getParsedSql(BY_ID).toString().contains(NodePageQueryHint.HINT));
+        assertEquals(BY_DATE, template.getParsedSql(BY_DATE).toString());
     }
 }
