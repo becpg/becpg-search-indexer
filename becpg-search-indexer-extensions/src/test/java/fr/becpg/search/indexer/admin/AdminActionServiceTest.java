@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import fr.becpg.search.indexer.admin.PauseController.PauseReason;
+import fr.becpg.search.indexer.filter.DeduplicationScope;
 
 class AdminActionServiceTest {
 
@@ -85,6 +86,18 @@ class AdminActionServiceTest {
         assertEquals(UpstreamIndexerBridge.REINDEX_BY_DATE_JOB_BEAN, captor.getValue().jobBean());
         assertEquals(NOW - 3_600_000L, captor.getValue().parameters().getLong(AdminActionService.PARAM_FROM_TIME));
         assertEquals(NOW, captor.getValue().parameters().getLong(AdminActionService.PARAM_TO_TIME));
+    }
+
+    @Test
+    void reindexFromForcesTheRewriteOfAlreadyIndexedNodes() {
+        when(jobRunner.submit(any())).thenReturn(new AdminJobState(AdminActionService.REINDEX_FROM, AdminJobState.RUNNING,
+                NOW, null, "Queued"));
+
+        service.execute(new ActionRequest(AdminActionService.REINDEX_FROM, NOW - 3_600_000L), ADMIN);
+
+        ArgumentCaptor<AdminJobRunner.AdminJobRequest> captor = ArgumentCaptor.forClass(AdminJobRunner.AdminJobRequest.class);
+        verify(jobRunner).submit(captor.capture());
+        assertEquals("true", captor.getValue().parameters().getString(DeduplicationScope.FORCE_REWRITE_PARAMETER));
     }
 
     @Test

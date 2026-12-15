@@ -32,13 +32,15 @@ import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
 import org.springframework.http.HttpStatus;
 
+import fr.becpg.search.indexer.filter.DeduplicationScope;
+
 /**
  * Runs the operator actions of {@code POST /becpg/api/v1/actions} and writes the audit line of each one.
  * <p>
  * Only actions the upstream application can actually perform are exposed:
  * <ul>
  * <li>{@value #PAUSE} / {@value #RESUME}: stop and restart {@code ContinuousReindexingService} through its lifecycle;</li>
- * <li>{@value #REINDEX_FROM}: run the upstream {@code reindexByDate} job from {@code fromTime} to now, while the scheduler is paused. The watermark is left untouched: rewinding it would race the scheduler's optimistic concurrency guard and be clipped by {@code maxGapAge};</li>
+ * <li>{@value #REINDEX_FROM}: run the upstream {@code reindexByDate} job from {@code fromTime} to now, while the scheduler is paused. The watermark is left untouched: rewinding it would race the scheduler's optimistic concurrency guard and be clipped by {@code maxGapAge}. Every node of the range is written again, even when its state is already indexed ({@link DeduplicationScope#FORCE_REWRITE_PARAMETER});</li>
  * <li>{@value #REPLAY_DLQ}: run the upstream {@code reindexDlq} drain job, while the scheduler is paused.</li>
  * </ul>
  * Any other action answers 501.
@@ -147,6 +149,7 @@ public class AdminActionService {
         JobParameters parameters = runParameters()
                 .addLong(PARAM_FROM_TIME, fromTime)
                 .addLong(PARAM_TO_TIME, now)
+                .addString(DeduplicationScope.FORCE_REWRITE_PARAMETER, Boolean.TRUE.toString())
                 .toJobParameters();
         return submit(REINDEX_FROM, UpstreamIndexerBridge.REINDEX_BY_DATE_JOB_BEAN, parameters);
     }
