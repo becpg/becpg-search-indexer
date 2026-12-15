@@ -43,7 +43,7 @@ final class OverrideWhitelist {
 
     private static final List<String> ALLOWED_PREFIXES = List.copyOf(canonical(List.of("alfresco.reindex.continuous.",
             "alfresco.content-indexing.filter.", "becpg.indexing.", "becpg.assoc.", "becpg.acl-tracking.",
-            "becpg.namespaces.", "becpg.tenant.")));
+            "becpg.namespaces.", "becpg.tenant.", "becpg.embedding.")));
 
     private static final Set<String> FORBIDDEN_KEYS = canonical(List.of("alfresco.reindex.continuous.watermarkIndexName"));
 

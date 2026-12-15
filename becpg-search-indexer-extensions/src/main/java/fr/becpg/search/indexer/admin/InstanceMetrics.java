@@ -44,6 +44,7 @@ public class InstanceMetrics {
     private String state = IndexerStateResolver.UNKNOWN;
     private AdminJobState adminJob;
     private Long aclLagSeconds;
+    private Long embeddingBacklog;
     private final List<String> errors = new ArrayList<>();
 
     public IndexerWatermark getWatermark() {
@@ -138,6 +139,20 @@ public class InstanceMetrics {
      */
     public void setAclLagSeconds(Long aclLagSeconds) {
         this.aclLagSeconds = aclLagSeconds;
+    }
+
+    /**
+     * @return the entity documents waiting for their vector, {@code null} without entity vectors
+     */
+    public Long getEmbeddingBacklog() {
+        return embeddingBacklog;
+    }
+
+    /**
+     * @param embeddingBacklog the entity documents waiting for their vector
+     */
+    public void setEmbeddingBacklog(Long embeddingBacklog) {
+        this.embeddingBacklog = embeddingBacklog;
     }
 
     public List<String> getErrors() {

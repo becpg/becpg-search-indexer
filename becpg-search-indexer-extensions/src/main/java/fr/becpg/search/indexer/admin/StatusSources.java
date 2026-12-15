@@ -34,10 +34,26 @@ package fr.becpg.search.indexer.admin;
  * @param upstream the upstream scheduler and monitor
  * @param jobRunner the admin job state
  * @param aclTracker the ACL change tracker, {@link AclTrackerView#NONE} when there is none
+ * @param embedding the embedding worker, {@link EmbeddingBacklogView#NONE} when the entity vectors are disabled
  */
 public record StatusSources(WatermarkReader watermarkReader, SearchEngineProbe searchEngine,
         RepositoryDatabaseProbe database, UpstreamIndexerBridge upstream, AdminJobRunner jobRunner,
-        AclTrackerView aclTracker) {
+        AclTrackerView aclTracker, EmbeddingBacklogView embedding) {
+
+    /**
+     * Sources without entity vectors.
+     *
+     * @param watermarkReader the watermark document
+     * @param searchEngine the OpenSearch cluster and indices
+     * @param database the repository database
+     * @param upstream the upstream scheduler and monitor
+     * @param jobRunner the admin job state
+     * @param aclTracker the ACL change tracker, {@link AclTrackerView#NONE} when there is none
+     */
+    public StatusSources(WatermarkReader watermarkReader, SearchEngineProbe searchEngine, RepositoryDatabaseProbe database,
+            UpstreamIndexerBridge upstream, AdminJobRunner jobRunner, AclTrackerView aclTracker) {
+        this(watermarkReader, searchEngine, database, upstream, jobRunner, aclTracker, EmbeddingBacklogView.NONE);
+    }
 
     /**
      * Sources without ACL tracker.
