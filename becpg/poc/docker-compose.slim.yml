@@ -1,17 +1,26 @@
 # Low memory profile of the POC, for an on-premise server or a workstation: OpenSearch without plugins
-# and a 1 GB heap, an indexer with a 384 MB heap, serial GC and fewer threads.
+# and a 768 MB heap, an indexer with a 256 MB heap, serial GC and fewer threads.
 #   docker compose -p becpg_os -f docker-compose.yml -f docker-compose.slim.yml up -d
+#
+# Both JVMs give the freed native memory back to the system: glibc keeps it otherwise, which held
+# 175 MB in the indexer (440 MB resident for 240 MB committed by the JVM) and 412 MB in OpenSearch.
+# TrimNativeHeapInterval does that every 5 s; MALLOC_ARENA_MAX limits the per-thread malloc arenas.
 services:
   opensearch:
     image: becpg/opensearch-slim:2.19.1
     build: ./opensearch-slim
     environment:
-      OPENSEARCH_JAVA_OPTS: "-Xms768m -Xmx768m"
+      OPENSEARCH_JAVA_OPTS: "-Xms768m -Xmx768m -XX:TrimNativeHeapInterval=5000"
+      MALLOC_ARENA_MAX: "2"
       DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
     mem_limit: 1280m
   becpg-search-indexer:
     environment:
-      JAVA_OPTS: "-Xms128m -Xmx384m -XX:+UseSerialGC -XX:MaxMetaspaceSize=256m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=96m -Xss512k"
+      # The upstream image runs Java 17, where the native heap trimming is still experimental
+      JAVA_OPTS: >-
+        -Xms64m -Xmx256m -XX:+UseSerialGC -XX:MaxMetaspaceSize=256m -XX:ReservedCodeCacheSize=64m
+        -XX:MaxDirectMemorySize=96m -Xss512k -XX:+UnlockExperimentalVMOptions -XX:TrimNativeHeapInterval=5000
+      MALLOC_ARENA_MAX: "2"
       ALFRESCO_REINDEX_CONCURRENTPROCESSORS: "2"
       SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "4"
       ALFRESCO_CONTENT_TRANSFORM_WRITECONCURRENCY: "2"
