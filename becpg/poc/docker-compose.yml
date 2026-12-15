@@ -114,6 +114,21 @@ services:
       ALFRESCO_REINDEX_CONTINUOUS_SEEDFROMEARLIEST: "true"
       # Same cadence as the Solr tracker of the test stack (2 s), for comparable index waits
       ALFRESCO_REINDEX_CONTINUOUS_POLLINGINTERVAL: "2s"
+      # Each window starts this much before the end of the previous one, to catch the transactions whose
+      # commit_time_ms was stamped before a window ended but that became visible after it was read. The
+      # upstream 10 min rewrote every node at every cycle for 10 min (~52 times, 429s); the beCPG dedup now
+      # drops the nodes already written, so the overlap only costs database reads: 30 s covers a long
+      # formulation or import commit with margin, for ~15 reads of each node at a 2 s polling.
+      ALFRESCO_REINDEX_CONTINUOUS_OVERLAP: "30s"
+      # Drop a node already written with the same transaction commit time (bounded in-memory LRU)
+      BECPG_INDEXING_DEDUP_ENABLED: "true"
+      BECPG_INDEXING_DEDUP_MAXENTRIES: "200000"
+      # Types Solr never indexed (BecpgSearchTrackingComponent) and their subtypes, generated from the
+      # content models by ./generate-excluded-types.py; pjt:taskList, deliverableList and budgetList stay indexed
+      BECPG_INDEXING_EXCLUDEDTYPESFILE: /opt/becpg/becpg-excluded-types.txt
+      # Margin added to an awaited commit time for the clock skew between repository and indexer (same host
+      # here, so 1 s is generous); /await also triggers a cycle itself once that margin has passed
+      BECPG_ADMIN_AWAIT_MARGIN: "1s"
       # Bulks of 1000 scripted updates of whole documents trip the OpenSearch circuit breaker (HTTP 429) while
       # searches run: 200 per bulk
       ALFRESCO_REINDEX_BATCHSIZE: "200"
