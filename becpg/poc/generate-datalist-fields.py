@@ -2,8 +2,8 @@
 """Generate the data list fields the beCPG search indexer nests on their entity document.
 
 Each data list type listed here becomes, on the entity document, a nested field named
-dl_<localName of the list item type>, one element per line. An element carries the properties and the
-peer associations of the line: those of the list item type, of its parent types up to (excluded)
+dl_<localName of the list item type>, one element per line. An element carries LINE_ID (the node
+reference of the line, added by the indexer, never listed here), the properties and the peer associations of the line: those of the list item type, of its parent types up to (excluded)
 bcpg:entityListItem's own parents, and of their mandatory aspects. The indexer has no data dictionary, so
 this script reads the content models of a beCPG source tree and writes one line per field:
 

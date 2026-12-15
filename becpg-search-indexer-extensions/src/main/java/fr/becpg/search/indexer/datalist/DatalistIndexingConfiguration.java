@@ -37,6 +37,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -54,6 +55,7 @@ import fr.becpg.search.indexer.closure.EntityDocumentGateway;
 import fr.becpg.search.indexer.closure.EntityDocumentWriter;
 import fr.becpg.search.indexer.closure.EntityMappingRegistrar;
 import fr.becpg.search.indexer.closure.OpenSearchEntityDocumentGateway;
+import fr.becpg.search.indexer.embedding.EmbeddingProperties;
 
 /**
  * Wiring of the nested data lists ({@code becpg.datalist.enabled}) and of the closures ({@code becpg.closure.enabled}), both off by default.
@@ -66,6 +68,8 @@ import fr.becpg.search.indexer.closure.OpenSearchEntityDocumentGateway;
 public class DatalistIndexingConfiguration {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DatalistIndexingConfiguration.class);
+
+    private static final String EMBEDDING_ENABLED = EmbeddingProperties.PREFIX + ".enabled";
 
     /**
      * Static so the post-processor is registered before the other beans are created.
@@ -170,9 +174,11 @@ public class DatalistIndexingConfiguration {
                 new DatalistLineQuery(properties.getStore(), properties.getQueryBatchSize()), becpgDatalistModel,
                 new NestedLineAssembler(becpgDatalistModel, properties.getMaxLinesPerEntity()));
         EntityDocumentWriter writer = new EntityDocumentWriter(parts.gateway(), properties.getUpdateBatchSize());
+        RemovedNodeHandler removals = new RemovedNodeHandler(lineReader, parts.gateway(), writer, RemovedNodeHandler.RemovalSettings
+                .of(becpgDatalistModel, parts.closuresEnabled(), parts.embeddingEnabled()));
         EntityEnrichment.EnrichmentParts enrichmentParts = new EntityEnrichment.EnrichmentParts(
                 new QNameIdResolver(jdbc, prefixNamespaceConfig::prefixUriMapper), lineReader,
-                closureSupport(jdbc, properties, parts, writer), parts.registrar(), parts.gateway(), writer);
+                closureSupport(jdbc, properties, parts, writer), parts.registrar(), parts.gateway(), writer, removals);
         return new EntityEnrichment(enrichmentParts, elasticsearchProperties::getIndexName);
     }
 
@@ -181,12 +187,14 @@ public class DatalistIndexingConfiguration {
      * @param registrar the mapping registrar
      * @param budget the cascade budget
      * @param closureProperties the closure settings
+     * @param environment the settings, to know whether the entity vectors are written
      * @return the search engine collaborators of the enrichment
      */
     @Bean
     public SearchParts becpgEntitySearchParts(EntityDocumentGateway gateway, EntityMappingRegistrar registrar,
-            CascadeBudget budget, ClosureIndexingProperties closureProperties) {
-        return new SearchParts(gateway, registrar, budget, closureProperties.isEnabled());
+            CascadeBudget budget, ClosureIndexingProperties closureProperties, Environment environment) {
+        boolean embedding = environment.getProperty(EMBEDDING_ENABLED, Boolean.class, Boolean.FALSE);
+        return new SearchParts(gateway, registrar, budget, closureProperties.isEnabled(), embedding);
     }
 
     /**
@@ -209,9 +217,10 @@ public class DatalistIndexingConfiguration {
      * @param registrar the mapping registrar
      * @param budget the cascade budget
      * @param closuresEnabled whether the closures are written
+     * @param embeddingEnabled whether the entity vectors are written, so an archived entity loses them too
      */
     public record SearchParts(EntityDocumentGateway gateway, EntityMappingRegistrar registrar, CascadeBudget budget,
-            boolean closuresEnabled) {
+            boolean closuresEnabled, boolean embeddingEnabled) {
     }
 
     private static Optional<ClosureSupport> closureSupport(NamedParameterJdbcOperations jdbc,

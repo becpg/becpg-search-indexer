@@ -36,18 +36,22 @@ import org.alfresco.database.connector.PrefixUriMapper;
 import org.alfresco.database.connector.model.AlfrescoNode;
 import org.alfresco.database.connector.model.QName;
 
+import fr.becpg.search.indexer.filter.DuplicateWriteFilter;
+
 /**
- * Remembers the data list lines read by the steps until a writer re-enriches their entities.
+ * Remembers the data list lines read by the steps, and the nodes deleted or archived, until a writer re-enriches their entities.
  * <p>
- * The lines never reach the writers: their types are excluded from the index by the beCPG node filters. They are recorded in front of the processor chain, possibly on several threads, and drained by the next chunk write, which runs on the step thread after all the items of its chunk were processed. Thread-safe.
+ * A deleted node ({@code sys:deleted}, any store) or an archived node (archive store) is remembered by uuid whatever its type: once removed, a line no longer leads to its entity in the database, and a purged node has no type left to tell a line from another node. The lines never reach the writers: their types are excluded from the index by the beCPG node filters. They are recorded in front of the processor chain, possibly on several threads, and drained by the next chunk write, which runs on the step thread after all the items of its chunk were processed. Thread-safe.
  */
 public class ChangedLineRecorder {
 
     private static final String PREFIX_SEPARATOR = ":";
+    private static final char PATH_SEPARATOR = '/';
 
     private final Set<String> lineTypes;
     private final Supplier<PrefixUriMapper> prefixes;
     private final Set<Long> pending = ConcurrentHashMap.newKeySet();
+    private final Set<String> removed = ConcurrentHashMap.newKeySet();
 
     /**
      * @param lineTypes the {@code prefix:localName} of the line types whose changes re-enrich their entity
@@ -59,12 +63,17 @@ public class ChangedLineRecorder {
     }
 
     /**
-     * Records a node read by a step when it is a data list line.
+     * Records a node read by a step when it is a live data list line, or a deleted or archived node.
      *
      * @param node the node about to be processed
      */
     public void record(AlfrescoNode node) {
-        if (node != null && node.getId() != null && isLine(node.getType())) {
+        if (node == null || node.getId() == null) {
+            return;
+        }
+        if (isRemoved(node)) {
+            recordRemoved(node.getNodeRef());
+        } else if (isLine(node.getType())) {
             pending.add(node.getId());
         }
     }
@@ -75,15 +84,33 @@ public class ChangedLineRecorder {
      * @return the database ids of the lines, each returned once
      */
     public Set<Long> drain() {
-        Set<Long> drained = new HashSet<>();
-        Iterator<Long> iterator = pending.iterator();
-        while (iterator.hasNext()) {
-            Long id = iterator.next();
-            if (pending.remove(id)) {
-                drained.add(id);
-            }
-        }
-        return drained;
+        return drainAll(pending);
+    }
+
+    /**
+     * Takes the deleted and archived nodes recorded so far.
+     *
+     * @return their uuids, each returned once
+     */
+    public Set<String> drainRemoved() {
+        return drainAll(removed);
+    }
+
+    /**
+     * Gives back removed nodes a failed write could not handle, so the next write handles them.
+     *
+     * @param uuids the uuids of the nodes
+     */
+    public void restoreRemoved(Collection<String> uuids) {
+        removed.addAll(uuids);
+    }
+
+    /**
+     * @param node a node read by a step
+     * @return whether the node was purged or moved to the trashcan
+     */
+    static boolean isRemoved(AlfrescoNode node) {
+        return node.hasBeenMarkedAsDeleted() || DuplicateWriteFilter.ARCHIVE_PROTOCOL.equals(node.getProtocol());
     }
 
     /**
@@ -93,6 +120,25 @@ public class ChangedLineRecorder {
      */
     public void restore(Collection<Long> lineIds) {
         pending.addAll(lineIds);
+    }
+
+    private void recordRemoved(String nodeRef) {
+        int separator = nodeRef == null ? -1 : nodeRef.lastIndexOf(PATH_SEPARATOR);
+        if (separator >= 0 && separator < nodeRef.length() - 1) {
+            removed.add(nodeRef.substring(separator + 1));
+        }
+    }
+
+    private static <T> Set<T> drainAll(Set<T> recorded) {
+        Set<T> drained = new HashSet<>();
+        Iterator<T> iterator = recorded.iterator();
+        while (iterator.hasNext()) {
+            T value = iterator.next();
+            if (recorded.remove(value)) {
+                drained.add(value);
+            }
+        }
+        return drained;
     }
 
     private boolean isLine(QName type) {

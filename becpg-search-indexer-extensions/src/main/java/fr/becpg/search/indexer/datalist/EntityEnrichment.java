@@ -28,7 +28,6 @@ package fr.becpg.search.indexer.datalist;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -51,7 +50,7 @@ import fr.becpg.search.indexer.closure.EntityNode;
 /**
  * Writes the nested data lists and the closures of the entities touched by a chunk, then propagates the change.
  * <p>
- * The entities touched by a chunk are the written nodes that own a {@code bcpg:entityLists} folder and the owners of the data list lines changed since the last chunk (the lines themselves are never indexed). Their fields are read from the database with a few queries per partition of ids, and written as {@code doc} partial updates, after the upstream writers: the rest of the document is neither read nor sent again.
+ * The entities touched by a chunk are the written nodes that own a {@code bcpg:entityLists} folder, the owners of the data list lines changed since the last chunk (the lines themselves are never indexed) and the entities whose documents nest a line deleted or archived since the last chunk. The documents of the entities moved to the trashcan lose their beCPG fields, and the entities whose closures held a removed node get their closures recomputed. Their fields are read from the database with a few queries per partition of ids, and written as {@code doc} partial updates, after the upstream writers: the rest of the document is neither read nor sent again.
  */
 public class EntityEnrichment {
 
@@ -82,19 +81,21 @@ public class EntityEnrichment {
      * @param registrar the mapping registrar
      * @param gateway the search engine calls
      * @param writer the bulk writer of partial updates
+     * @param removals the handling of the deleted and archived nodes
      */
     public record EnrichmentParts(QNameIdResolver resolver, DatalistLineReader lineReader, Optional<ClosureSupport> closures,
-            EntityMappingRegistrar registrar, EntityDocumentGateway gateway, EntityDocumentWriter writer) {
+            EntityMappingRegistrar registrar, EntityDocumentGateway gateway, EntityDocumentWriter writer,
+            RemovedNodeHandler removals) {
     }
 
     /**
-     * Enriches the entities among or owning the given nodes.
+     * Enriches the entities among or owning the given nodes, clears the archived ones and propagates the removals.
      *
-     * @param nodeIds the nodes written by the chunk and the data list lines changed
+     * @param request what the chunk changed
      * @throws UncheckedIOException if the search engine cannot be reached
      */
-    public void enrich(Collection<Long> nodeIds) {
-        if (nodeIds.isEmpty()) {
+    public void enrich(EnrichmentRequest request) {
+        if (request.isEmpty()) {
             return;
         }
         String index = indexName.get();
@@ -102,9 +103,35 @@ public class EntityEnrichment {
             return;
         }
         QNameIds ids = parts.resolver().resolve(requiredNames);
-        List<EntityNode> entities = parts.lineReader().entitiesOf(nodeIds, ids);
+        Set<String> removedUuids = new LinkedHashSet<>(request.removedUuids());
+        removedUuids.addAll(clearArchived(index, request.archivedIds(), ids));
+        List<EntityNode> entities = parts.lineReader().entitiesOf(touchedNodeIds(index, request, removedUuids), ids);
         if (!entities.isEmpty()) {
             enrichEntities(index, entities, ids);
+        }
+        propagateRemoval(index, removedUuids, entities, ids);
+    }
+
+    private Set<String> clearArchived(String index, Set<Long> archivedIds, QNameIds ids) {
+        List<EntityNode> archived = parts.removals().archivedEntities(archivedIds, ids);
+        parts.removals().clear(index, archived);
+        Set<String> uuids = new LinkedHashSet<>();
+        for (EntityNode entity : archived) {
+            uuids.add(entity.uuid());
+        }
+        return uuids;
+    }
+
+    private Set<Long> touchedNodeIds(String index, EnrichmentRequest request, Set<String> removedUuids) {
+        Set<Long> nodeIds = new LinkedHashSet<>(request.nodeIds());
+        nodeIds.addAll(parts.removals().ownersOfRemovedLines(index, removedUuids));
+        return nodeIds;
+    }
+
+    private void propagateRemoval(String index, Set<String> removedUuids, List<EntityNode> written, QNameIds ids) {
+        if (!removedUuids.isEmpty()) {
+            parts.closures().ifPresent(closures -> closures.cascade()
+                    .propagateRemoval(new ClosureCascade.RemovalRequest(index, removedUuids, written, ids.closureIds())));
         }
     }
 

@@ -42,6 +42,7 @@ import org.springframework.batch.infrastructure.item.ItemWriter;
 import org.springframework.dao.RecoverableDataAccessException;
 import org.springframework.dao.TransientDataAccessException;
 
+import org.alfresco.indexing.shared.utils.DeletionTypeChecker;
 import org.alfresco.reindexing.model.ReindexingEvent;
 import org.alfresco.repo.event.v1.model.EventData;
 import org.alfresco.repo.event.v1.model.EventType;
@@ -51,7 +52,7 @@ import org.alfresco.repo.event.v1.model.RepoEvent;
 import fr.becpg.search.indexer.closure.CascadeBudget;
 
 /**
- * Decorates the upstream {@code writer} bean: lets the upstream writers index the chunk, then writes the nested data lists and the closures of the entities the chunk touched.
+ * Decorates the upstream {@code writer} bean: lets the upstream writers index the chunk, then writes the nested data lists and the closures of the entities the chunk touched, and clears those of the entities it moved to the trashcan.
  * <p>
  * The beCPG fields are written after the upstream writes, as partial updates, so a new entity document exists when they arrive and the upstream scripted updates (which only assign their own fields) keep them. A transient failure (search engine or database unreachable) fails the chunk, which is retried; any other failure is logged and the chunk goes on, so a data list problem never blocks the indexing of the documents. Opening the writer starts a new cascade cycle.
  */
@@ -85,12 +86,15 @@ public class EntityEnrichingItemWriter implements ItemStreamWriter<ReindexingEve
     public void write(Chunk<? extends ReindexingEvent> chunk) throws Exception {
         delegate.write(chunk);
         Set<Long> lineIds = recorder.drain();
+        Set<String> removedUuids = recorder.drainRemoved();
         Set<Long> nodeIds = liveNodeIds(chunk);
         nodeIds.addAll(lineIds);
+        EnrichmentRequest request = new EnrichmentRequest(nodeIds, archivedNodeIds(chunk), removedUuids);
         try {
-            enrichment.enrich(nodeIds);
+            enrichment.enrich(request);
         } catch (UncheckedIOException | TransientDataAccessException | RecoverableDataAccessException e) {
             recorder.restore(lineIds);
+            recorder.restoreRemoved(removedUuids);
             throw e;
         } catch (RuntimeException e) {
             LOGGER.error("Cannot write the data lists and closures of {} nodes; they are written again with their next change",
@@ -135,10 +139,28 @@ public class EntityEnrichingItemWriter implements ItemStreamWriter<ReindexingEve
     }
 
     /**
+     * @param event an event of the chunk
+     * @return whether the event moves a node to the trashcan (archive store)
+     */
+    static boolean isArchivedNode(ReindexingEvent event) {
+        return event.getNodeDbId() != null && DeletionTypeChecker.isArchiveDelete(event.getRepoEvent());
+    }
+
+    /**
      * @return the upstream writer
      */
     public ItemWriter<ReindexingEvent> getDelegate() {
         return delegate;
+    }
+
+    private static Set<Long> archivedNodeIds(Chunk<? extends ReindexingEvent> chunk) {
+        Set<Long> nodeIds = new LinkedHashSet<>();
+        for (ReindexingEvent event : chunk.getItems()) {
+            if (isArchivedNode(event)) {
+                nodeIds.add(event.getNodeDbId());
+            }
+        }
+        return nodeIds;
     }
 
     private static Set<Long> liveNodeIds(Chunk<? extends ReindexingEvent> chunk) {

@@ -35,7 +35,7 @@ import fr.becpg.search.indexer.closure.ClosureFields;
 /**
  * Builds the mapping of the beCPG entity fields: one {@code nested} field per data list type, one {@code keyword} field per closure.
  * <p>
- * Inside a nested field, each line field keeps the encoded name of the upstream property fields. Associations, node references and texts are {@code keyword}; texts also get a {@code .text} sub-field with the standard analyzer and keep only the first {@value #IGNORE_ABOVE} characters as keyword, under the Lucene term limit of 32 766 bytes.
+ * Inside a nested field, {@value DatalistType#LINE_ID_FIELD} is the {@code keyword} node reference of the line and each line field keeps the encoded name of the upstream property fields. Associations, node references and texts are {@code keyword}; texts also get a {@code .text} sub-field with the standard analyzer and keep only the first {@value #IGNORE_ABOVE} characters as keyword, under the Lucene term limit of 32 766 bytes.
  */
 public class EntityMappingBuilder {
 
@@ -82,6 +82,7 @@ public class EntityMappingBuilder {
 
     private static Property nestedProperty(DatalistType type) {
         Map<String, Property> lineFields = new LinkedHashMap<>();
+        lineFields.put(DatalistType.LINE_ID_FIELD, Property.of(property -> property.keyword(keyword -> keyword)));
         for (DatalistField field : type.fields()) {
             lineFields.put(field.encodedName(), propertyOf(field.kind()));
         }

@@ -31,6 +31,8 @@ import java.util.List;
 
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
+import fr.becpg.search.indexer.filter.DuplicateWriteFilter;
+
 /**
  * Builds the SQL reading the data list lines of entities and finding the entity of a changed line, MySQL 8 first.
  * <p>
@@ -44,8 +46,10 @@ public class DatalistLineQuery {
     static final String PARAM_FIELD_IDS = "fieldIds";
     static final String PARAM_PROTOCOL = "protocol";
     static final String PARAM_IDENTIFIER = "identifier";
+    static final String PARAM_UUIDS = "uuids";
 
     private static final String STORE_SEPARATOR = "://";
+    private static final String PATH_SEPARATOR = "/";
 
     /** The bound nodes that are entities, and the entities owning the bound nodes that are data list lines. */
     static final String ENTITIES_SQL = """
@@ -81,7 +85,7 @@ public class DatalistLineQuery {
             """;
 
     /** The lines of the bound entities whose type is nested. */
-    static final String LINES_SQL = "SELECT ea.parent_node_id, i.id, i.type_qname_id\n" + LINES_OF_ENTITIES + LINE_FILTER
+    static final String LINES_SQL = "SELECT ea.parent_node_id, i.id, i.type_qname_id, i.uuid\n" + LINES_OF_ENTITIES + LINE_FILTER
             + "ORDER BY ea.parent_node_id, i.type_qname_id, i.id\n";
 
     /** The configured property values of those lines; multi-valued and multilingual values come as several rows. */
@@ -102,6 +106,15 @@ public class DatalistLineQuery {
               AND a.type_qname_id IN (:fieldIds)
               AND s.protocol = :protocol AND s.identifier = :identifier
             ORDER BY i.id, a.type_qname_id, a.assoc_index, a.id
+            """;
+
+    /** The nodes of the bound store with the bound uuids. */
+    static final String NODES_BY_UUID_SQL = """
+            SELECT n.id, n.uuid
+            FROM alf_node n
+            JOIN alf_store s ON s.id = n.store_id
+            WHERE n.uuid IN (:uuids)
+              AND s.protocol = :protocol AND s.identifier = :identifier
             """;
 
     private final String protocol;
@@ -143,6 +156,33 @@ public class DatalistLineQuery {
                 .addValue(PARAM_ENTITY_LISTS, entityListsId)
                 .addValue(PARAM_PROTOCOL, protocol)
                 .addValue(PARAM_IDENTIFIER, identifier);
+    }
+
+    /**
+     * @param nodeIds archived nodes, at most one partition
+     * @param entityListsId the qname id of {@code bcpg:entityLists}
+     * @return the parameters of {@link #ENTITIES_SQL} on the archive store of the configured store
+     */
+    public MapSqlParameterSource archivedEntities(Collection<Long> nodeIds, long entityListsId) {
+        return entities(nodeIds, entityListsId).addValue(PARAM_PROTOCOL, DuplicateWriteFilter.ARCHIVE_PROTOCOL);
+    }
+
+    /**
+     * @param uuids the uuids of documents, at most one partition
+     * @return the parameters of {@link #NODES_BY_UUID_SQL}
+     */
+    public MapSqlParameterSource nodesByUuid(Collection<String> uuids) {
+        return new MapSqlParameterSource().addValue(PARAM_UUIDS, new ArrayList<>(uuids))
+                .addValue(PARAM_PROTOCOL, protocol)
+                .addValue(PARAM_IDENTIFIER, identifier);
+    }
+
+    /**
+     * @param uuid the uuid of a node
+     * @return its node reference in the configured store, as written in the nested elements
+     */
+    public String nodeRef(String uuid) {
+        return String.join("", protocol, STORE_SEPARATOR, identifier, PATH_SEPARATOR, uuid);
     }
 
     /**

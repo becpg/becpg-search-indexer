@@ -72,6 +72,19 @@ public interface EntityDocumentGateway {
     List<String> findReferencing(String index, Collection<String> fields, Collection<String> values, int limit) throws IOException;
 
     /**
+     * Finds the documents holding one of the values in a sub-field of one of their nested elements, with one search.
+     *
+     * @param index the index or alias name
+     * @param fieldPaths the full paths of the nested keyword sub-fields searched, {@code <nested path>.<sub-field>}
+     * @param values the values looked for
+     * @param limit the maximum number of documents returned
+     * @return the ids of the documents found
+     * @throws IOException if the cluster cannot be reached
+     */
+    List<String> findByNestedValues(String index, Collection<String> fieldPaths, Collection<String> values, int limit)
+            throws IOException;
+
+    /**
      * Merges fields into existing documents ({@code doc} partial update, no script); a missing document is skipped.
      *
      * @param index the index or alias name

@@ -47,7 +47,9 @@ class EntityMappingBuilderTest {
 
         assertThat(properties).containsOnlyKeys("dl_ingList");
         NestedProperty nested = properties.get("dl_ingList").nested();
-        assertThat(nested.properties()).containsOnlyKeys("bcpg%3AingListIng", "bcpg%3AingListQtyPerc", "bcpg%3AingListComments");
+        assertThat(nested.properties()).containsOnlyKeys(DatalistType.LINE_ID_FIELD, "bcpg%3AingListIng", "bcpg%3AingListQtyPerc",
+                "bcpg%3AingListComments");
+        assertThat(nested.properties().get(DatalistType.LINE_ID_FIELD).isKeyword()).isTrue();
         assertThat(nested.properties().get("bcpg%3AingListIng").isKeyword()).isTrue();
         assertThat(nested.properties().get("bcpg%3AingListQtyPerc").isDouble()).isTrue();
     }

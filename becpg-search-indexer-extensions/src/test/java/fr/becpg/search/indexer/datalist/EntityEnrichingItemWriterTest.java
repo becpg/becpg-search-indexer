@@ -28,10 +28,11 @@ package fr.becpg.search.indexer.datalist;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import java.io.IOException;
 import java.io.Serializable;
@@ -76,21 +77,33 @@ class EntityEnrichingItemWriterTest {
 
         InOrder order = inOrder(delegate, enrichment);
         order.verify(delegate).write(chunk);
-        order.verify(enrichment).enrich(Set.of(1L, 9L));
+        order.verify(enrichment).enrich(new EnrichmentRequest(Set.of(1L, 9L), Set.of(), Set.of()));
+    }
+
+    @Test
+    void passesTheArchivedNodesAndTheRemovedNodes() throws Exception {
+        recorder.restoreRemoved(Set.of("l5"));
+        Chunk<ReindexingEvent> chunk = new Chunk<>(List.of(archive(3L), event(4L, EventType.NODE_DELETED, "sys:deleted")));
+
+        writer.write(chunk);
+
+        verify(enrichment).enrich(new EnrichmentRequest(Set.of(), Set.of(3L), Set.of("l5")));
     }
 
     @Test
     void transientFailureFailsTheChunkAndKeepsTheLines() {
         recorder.record(ChangedLineRecorderTest.node(9L, BECPG_URI, "nutList"));
-        doThrow(new UncheckedIOException(new IOException("down"))).when(enrichment).enrich(anyCollection());
+        recorder.restoreRemoved(Set.of("l5"));
+        doThrow(new UncheckedIOException(new IOException("down"))).when(enrichment).enrich(any(EnrichmentRequest.class));
 
         assertThrows(UncheckedIOException.class, () -> writer.write(new Chunk<>(List.of())));
         assertThat(recorder.drain()).containsExactly(9L);
+        assertThat(recorder.drainRemoved()).containsExactly("l5");
     }
 
     @Test
     void otherFailureDoesNotBlockTheIndexing() {
-        doThrow(new IllegalStateException("bug")).when(enrichment).enrich(anyCollection());
+        doThrow(new IllegalStateException("bug")).when(enrichment).enrich(any(EnrichmentRequest.class));
 
         assertDoesNotThrow(() -> writer.write(new Chunk<>(List.of(event(1L, EventType.NODE_CREATED, "cm:content")))));
     }
@@ -112,6 +125,13 @@ class EntityEnrichingItemWriterTest {
     }
 
     @Test
+    void onlyArchiveDeletesAreArchivedNodes() {
+        assertThat(EntityEnrichingItemWriter.isArchivedNode(archive(3L))).isTrue();
+        assertThat(EntityEnrichingItemWriter.isArchivedNode(event(4L, EventType.NODE_DELETED, "sys:deleted"))).isFalse();
+        assertThat(EntityEnrichingItemWriter.isArchivedNode(event(5L, EventType.NODE_CREATED, "bcpg:finishedProduct"))).isFalse();
+    }
+
+    @Test
     void streamCallbacksReachTheDelegateWriterOnlyWhenItIsAStream() {
         assertDoesNotThrow(() -> {
             writer.update(new ExecutionContext());
@@ -120,9 +140,20 @@ class EntityEnrichingItemWriterTest {
         assertThat(writer.getDelegate()).isSameAs(delegate);
     }
 
+    private static ReindexingEvent archive(long nodeDbId) {
+        NodeResource resource = NodeResource.builder().setId("archive://SpacesStore/u" + nodeDbId)
+                .setNodeType("bcpg:finishedProduct").setIsPermanentlyDeleted(false)
+                .setProperties(new HashMap<String, Serializable>()).build();
+        return eventOf(nodeDbId, EventType.NODE_DELETED, resource);
+    }
+
     private static ReindexingEvent event(Long nodeDbId, EventType type, String nodeType) {
         NodeResource resource = NodeResource.builder().setId("u" + nodeDbId).setNodeType(nodeType)
                 .setProperties(new HashMap<String, Serializable>()).build();
+        return eventOf(nodeDbId, type, resource);
+    }
+
+    private static ReindexingEvent eventOf(Long nodeDbId, EventType type, NodeResource resource) {
         RepoEvent<EventData<NodeResource>> repoEvent = RepoEvent.<EventData<NodeResource>> builder()
                 .setData(EventData.<NodeResource> builder().setResource(resource).build())
                 .setType(type.getType())

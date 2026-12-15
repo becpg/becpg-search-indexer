@@ -74,6 +74,7 @@ public class OpenSearchEntityDocumentGateway implements EntityDocumentGateway {
     private static final String DOCUMENT_MISSING = "document_missing_exception";
     private static final Set<String> PERMANENT_MAPPING_ERRORS = Set.of("illegal_argument_exception", "mapper_parsing_exception");
     private static final String MINIMUM_SHOULD_MATCH = "1";
+    private static final char PATH_SEPARATOR = '.';
     /** Default {@code index.max_result_window}: a larger size is refused with HTTP 400. */
     static final int MAX_RESULT_WINDOW = 10_000;
 
@@ -117,14 +118,16 @@ public class OpenSearchEntityDocumentGateway implements EntityDocumentGateway {
         if (fields.isEmpty() || values.isEmpty() || limit <= 0) {
             return List.of();
         }
-        SearchRequest request = SearchRequest.of(builder -> builder.index(index).size(Math.min(limit, MAX_RESULT_WINDOW))
-                .source(source -> source.fetch(false)).query(referencingQuery(fields, values)));
-        SearchResponse<JsonData> response = client.search(request, JsonData.class);
-        List<String> ids = new ArrayList<>();
-        for (Hit<JsonData> hit : response.hits().hits()) {
-            ids.add(hit.id());
+        return searchIds(index, referencingQuery(fields, values), limit);
+    }
+
+    @Override
+    public List<String> findByNestedValues(String index, Collection<String> fieldPaths, Collection<String> values, int limit)
+            throws IOException {
+        if (fieldPaths.isEmpty() || values.isEmpty() || limit <= 0) {
+            return List.of();
         }
-        return ids;
+        return searchIds(index, nestedValuesQuery(fieldPaths, values), limit);
     }
 
     @Override
@@ -221,16 +224,52 @@ public class OpenSearchEntityDocumentGateway implements EntityDocumentGateway {
         return strings;
     }
 
-    private static Query referencingQuery(Collection<String> fields, Collection<String> values) {
+    /**
+     * @param fieldPaths the full paths of the nested keyword sub-fields, {@code <nested path>.<sub-field>}
+     * @param values the values looked for
+     * @return one {@code nested} {@code terms} clause per nested path, any of them matching
+     */
+    static Query nestedValuesQuery(Collection<String> fieldPaths, Collection<String> values) {
+        List<FieldValue> termValues = fieldValues(values);
+        List<Query> clauses = new ArrayList<>();
+        for (String fieldPath : fieldPaths) {
+            String nestedPath = fieldPath.substring(0, fieldPath.lastIndexOf(PATH_SEPARATOR));
+            Query terms = Query.of(query -> query.terms(t -> t.field(fieldPath).terms(list -> list.value(termValues))));
+            clauses.add(Query.of(query -> query.nested(nested -> nested.path(nestedPath).query(terms))));
+        }
+        return anyOf(clauses);
+    }
+
+    private List<String> searchIds(String index, Query query, int limit) throws IOException {
+        SearchRequest request = SearchRequest.of(builder -> builder.index(index).size(Math.min(limit, MAX_RESULT_WINDOW))
+                .source(source -> source.fetch(false)).query(query));
+        SearchResponse<JsonData> response = client.search(request, JsonData.class);
+        List<String> ids = new ArrayList<>();
+        for (Hit<JsonData> hit : response.hits().hits()) {
+            ids.add(hit.id());
+        }
+        return ids;
+    }
+
+    private static List<FieldValue> fieldValues(Collection<String> values) {
         List<FieldValue> terms = new ArrayList<>();
         for (String value : values) {
             terms.add(FieldValue.of(value));
         }
+        return terms;
+    }
+
+    private static Query anyOf(List<Query> clauses) {
+        return Query.of(query -> query.bool(bool -> bool.should(clauses).minimumShouldMatch(MINIMUM_SHOULD_MATCH)));
+    }
+
+    private static Query referencingQuery(Collection<String> fields, Collection<String> values) {
+        List<FieldValue> terms = fieldValues(values);
         List<Query> clauses = new ArrayList<>();
         for (String field : fields) {
             clauses.add(Query.of(query -> query.terms(t -> t.field(field).terms(list -> list.value(terms)))));
         }
-        return Query.of(query -> query.bool(bool -> bool.should(clauses).minimumShouldMatch(MINIMUM_SHOULD_MATCH)));
+        return anyOf(clauses);
     }
 
     private static boolean isDocumentMissing(BulkResponseItem item) {
