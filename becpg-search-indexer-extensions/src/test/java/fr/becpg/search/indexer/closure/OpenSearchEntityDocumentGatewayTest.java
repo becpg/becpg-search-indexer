@@ -28,6 +28,11 @@ package fr.becpg.search.indexer.closure;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.util.List;
@@ -36,6 +41,9 @@ import jakarta.json.Json;
 import jakarta.json.JsonValue;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.opensearch.client.opensearch.OpenSearchClient;
+import org.opensearch.client.opensearch.core.SearchRequest;
 import org.opensearch.client.json.JsonData;
 import org.opensearch.client.opensearch._types.ErrorCause;
 import org.opensearch.client.opensearch._types.ErrorResponse;
@@ -45,6 +53,20 @@ import org.opensearch.client.opensearch.core.bulk.OperationType;
 import org.opensearch.client.opensearch.core.mget.MultiGetResponseItem;
 
 class OpenSearchEntityDocumentGatewayTest {
+
+    @Test
+    void referencingLookupStaysWithinTheResultWindow() throws IOException {
+        OpenSearchClient client = mock(OpenSearchClient.class);
+        when(client.search(any(SearchRequest.class), eq(JsonData.class))).thenThrow(new IOException("stop"));
+        OpenSearchEntityDocumentGateway gateway = new OpenSearchEntityDocumentGateway(client);
+
+        assertThrows(IOException.class, () -> gateway.findReferencing("becpg", List.of("becpg_collections"),
+                List.of("workspace://SpacesStore/a"), 10_201));
+
+        ArgumentCaptor<SearchRequest> request = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(client).search(request.capture(), eq(JsonData.class));
+        assertThat(request.getValue().size()).isEqualTo(OpenSearchEntityDocumentGateway.MAX_RESULT_WINDOW);
+    }
 
     @Test
     void missingDocumentIsNotAnError() {

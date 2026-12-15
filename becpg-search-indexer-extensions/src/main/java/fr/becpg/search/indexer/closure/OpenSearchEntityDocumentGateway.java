@@ -74,6 +74,8 @@ public class OpenSearchEntityDocumentGateway implements EntityDocumentGateway {
     private static final String DOCUMENT_MISSING = "document_missing_exception";
     private static final Set<String> PERMANENT_MAPPING_ERRORS = Set.of("illegal_argument_exception", "mapper_parsing_exception");
     private static final String MINIMUM_SHOULD_MATCH = "1";
+    /** Default {@code index.max_result_window}: a larger size is refused with HTTP 400. */
+    static final int MAX_RESULT_WINDOW = 10_000;
 
     private final OpenSearchClient client;
 
@@ -115,7 +117,7 @@ public class OpenSearchEntityDocumentGateway implements EntityDocumentGateway {
         if (fields.isEmpty() || values.isEmpty() || limit <= 0) {
             return List.of();
         }
-        SearchRequest request = SearchRequest.of(builder -> builder.index(index).size(limit)
+        SearchRequest request = SearchRequest.of(builder -> builder.index(index).size(Math.min(limit, MAX_RESULT_WINDOW))
                 .source(source -> source.fetch(false)).query(referencingQuery(fields, values)));
         SearchResponse<JsonData> response = client.search(request, JsonData.class);
         List<String> ids = new ArrayList<>();
