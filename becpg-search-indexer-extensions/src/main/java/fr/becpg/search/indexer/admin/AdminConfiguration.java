@@ -38,6 +38,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import fr.becpg.search.indexer.acl.AclChangeTrackingService;
+import fr.becpg.search.indexer.embedding.EmbeddingWorker;
 
 /**
  * Wires the beCPG admin services of one indexed instance (status, await, poke, actions). Switched off with {@code becpg.admin.enabled=false}. The HTTP side lives in {@link AdminWebConfiguration} and {@link AdminApiController}.
@@ -162,6 +163,17 @@ public class AdminConfiguration {
     }
 
     /**
+     * Declares the {@link EmbeddingBacklogView} of the admin feature.
+     *
+     * @param embeddingWorker the embedding worker, absent when the entity vectors are disabled
+     * @return the bean
+     */
+    @Bean
+    public EmbeddingBacklogView becpgEmbeddingBacklogView(ObjectProvider<EmbeddingWorker> embeddingWorker) {
+        return EmbeddingBacklogView.of(embeddingWorker.getIfAvailable());
+    }
+
+    /**
      * Declares the {@link StatusService} of the admin feature.
      *
      * @return the bean
@@ -181,9 +193,9 @@ public class AdminConfiguration {
     public StatusSources becpgStatusSources(WatermarkReader becpgWatermarkReader,
             SearchEngineProbe becpgSearchEngineProbe, RepositoryDatabaseProbe becpgRepositoryDatabaseProbe,
             UpstreamIndexerBridge becpgUpstreamIndexerBridge, AdminJobRunner becpgAdminJobRunner,
-            AclTrackerView becpgAclTrackerView) {
+            AclTrackerView becpgAclTrackerView, EmbeddingBacklogView becpgEmbeddingBacklogView) {
         return new StatusSources(becpgWatermarkReader, becpgSearchEngineProbe, becpgRepositoryDatabaseProbe,
-                becpgUpstreamIndexerBridge, becpgAdminJobRunner, becpgAclTrackerView);
+                becpgUpstreamIndexerBridge, becpgAdminJobRunner, becpgAclTrackerView, becpgEmbeddingBacklogView);
     }
 
     /**

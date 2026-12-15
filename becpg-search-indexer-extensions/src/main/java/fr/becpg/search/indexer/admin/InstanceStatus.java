@@ -52,7 +52,7 @@ import java.util.List;
  * @param clusterHealth green, yellow or red
  * @param outboxBacklog reserved for the outbox track, {@code null} for now
  * @param aclBacklog seconds since the end of the last successful ACL tracker window, {@code null} without ACL tracker
- * @param embeddingBacklog reserved for the embedding track, {@code null} for now
+ * @param embeddingBacklog the entity documents waiting for their vector, {@code null} without entity vectors
  * @param adminJob the last admin job, or {@code null}
  * @param lastError the most relevant error, or {@code null}
  * @param errors every probe that failed while collecting this status

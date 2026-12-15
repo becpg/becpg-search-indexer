@@ -178,6 +178,17 @@ class StatusServiceTest {
     }
 
     @Test
+    void reportsTheEmbeddingBacklogOnlyWhenTheVectorsRun() {
+        AdminProperties properties = new AdminProperties();
+        properties.setInstanceId("inst1");
+        StatusService withEmbedding = new StatusService(properties, INDICES, new StatusSources(reader, searchEngine, database,
+                upstream, jobRunner, AclTrackerView.NONE, () -> OptionalLong.of(42L)), clock);
+
+        assertEquals(42L, withEmbedding.currentStatus().instances().get(0).embeddingBacklog());
+        assertNull(service.currentStatus().instances().get(0).embeddingBacklog());
+    }
+
+    @Test
     void reportsPausingWhileTheLastWindowRuns() {
         when(scheduler.isRunning()).thenReturn(false);
         when(upstream.isWindowRunning()).thenReturn(true);
