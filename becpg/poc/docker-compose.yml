@@ -37,6 +37,8 @@ services:
         -Delasticsearch.archive.indexName=becpg-archive
         -Dalfresco.cross.locale.datatype.0={http://www.alfresco.org/model/dictionary/1.0}text
         -Dalfresco.cross.locale.datatype.1={http://www.alfresco.org/model/dictionary/1.0}mltext
+        -Dbecpg.search.indexer.url=http://becpg-search-indexer:8080
+        -Dbecpg.search.indexer.secret=${BECPG_ADMIN_SECRET:-poc-secret}
     mem_limit: 5g
     depends_on: !override
       - becpg-db
