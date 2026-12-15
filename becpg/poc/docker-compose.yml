@@ -114,6 +114,10 @@ services:
       ALFRESCO_REINDEX_CONTINUOUS_SEEDFROMEARLIEST: "true"
       # Same cadence as the Solr tracker of the test stack (2 s), for comparable index waits
       ALFRESCO_REINDEX_CONTINUOUS_POLLINGINTERVAL: "2s"
+      # Bulks of 1000 scripted updates of whole documents trip the OpenSearch circuit breaker (HTTP 429) while
+      # searches run: 200 per bulk
+      ALFRESCO_REINDEX_BATCHSIZE: "200"
+      ALFRESCO_REINDEX_PAGESIZE: "200"
       # 16 concurrent content updates by default: each one is a scripted update of a whole document
       ALFRESCO_CONTENT_TRANSFORM_WRITECONCURRENCY: "4"
       BECPG_ADMIN_SECRET: ${BECPG_ADMIN_SECRET:-poc-secret}
