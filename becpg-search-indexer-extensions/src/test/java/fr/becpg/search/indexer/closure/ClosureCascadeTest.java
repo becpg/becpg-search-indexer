@@ -112,8 +112,42 @@ class ClosureCascadeTest {
         assertThat(limit.getValue()).isEqualTo(5 + 1 + 1);
     }
 
+    @Test
+    void entitiesStillHoldingARemovedNodeGetAllTheirClosuresRecomputed() throws IOException {
+        when(gateway.findReferencing(eq(INDEX), eq(ClosureFields.allFields()), eq(List.of("workspace://SpacesStore/gone")),
+                anyInt())).thenReturn(List.of("u2", "gone"));
+        when(reader.nodesByUuid(List.of("u2"))).thenReturn(List.of(ANCESTOR));
+
+        cascade(10).propagateRemoval(removal(Set.of("gone")));
+
+        verify(reader).read(List.of(2L), ClosureScope.ALL, ClosureQueryTest.ids());
+        verify(gateway).partialUpdate(INDEX, Map.of("u2", Map.of("becpg_wused_compo", List.of("x"))));
+    }
+
+    @Test
+    void removalSkipsTheEntitiesWrittenByTheChunk() throws IOException {
+        when(gateway.findReferencing(eq(INDEX), anyCollection(), anyCollection(), anyInt())).thenReturn(List.of("u1"));
+        when(reader.nodesByUuid(List.of("u1"))).thenReturn(List.of(WRITTEN));
+
+        cascade(10).propagateRemoval(removal(Set.of("gone")));
+
+        verify(gateway, never()).partialUpdate(any(String.class), anyMap());
+    }
+
+    @Test
+    void removalWithoutBudgetOrRemovedNodeSearchesNothing() throws IOException {
+        cascade(0).propagateRemoval(removal(Set.of("gone")));
+        cascade(10).propagateRemoval(removal(Set.of()));
+
+        verify(gateway, never()).findReferencing(any(String.class), anyCollection(), anyCollection(), anyInt());
+    }
+
     private ClosureCascade cascade(int limit) {
         return new ClosureCascade(reader, gateway, new EntityDocumentWriter(gateway, 10), new CascadeBudget(limit));
+    }
+
+    private static ClosureCascade.RemovalRequest removal(Set<String> removedUuids) {
+        return new ClosureCascade.RemovalRequest(INDEX, removedUuids, List.of(WRITTEN), ClosureQueryTest.ids());
     }
 
     private static ClosureCascade.CascadeRequest request(Set<Long> changed) {

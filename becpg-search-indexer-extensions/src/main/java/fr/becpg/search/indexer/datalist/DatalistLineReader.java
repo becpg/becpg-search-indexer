@@ -32,6 +32,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,6 +61,7 @@ public class DatalistLineReader {
     private static final int COLUMN_FIRST = 1;
     private static final int COLUMN_SECOND = 2;
     private static final int COLUMN_THIRD = 3;
+    private static final int COLUMN_LINE_UUID = 4;
     private static final int COLUMN_BOOLEAN = 4;
     private static final int COLUMN_LONG = 5;
     private static final int COLUMN_FLOAT = 6;
@@ -107,15 +109,43 @@ public class DatalistLineReader {
      * @return the entities, each once
      */
     public List<EntityNode> entitiesOf(Collection<Long> nodeIds, QNameIds ids) {
-        Map<Long, EntityNode> entities = new LinkedHashMap<>();
         long entityListsId = ids.id(ClosureFields.ENTITY_LISTS);
-        for (List<Long> partition : Partitions.of(nodeIds, query.batchSize())) {
-            for (EntityNode entity : jdbc.query(DatalistLineQuery.ENTITIES_SQL, query.entities(partition, entityListsId),
+        return findEntities(nodeIds, partition -> query.entities(partition, entityListsId));
+    }
+
+    /**
+     * Finds the entities among archived nodes (trashcan): the archive keeps the hierarchy below the entity.
+     *
+     * @param archivedIds the database ids of archived nodes
+     * @param ids the qname ids of the chunk
+     * @return the archived entities, each once; their uuid is the id of their document
+     */
+    public List<EntityNode> archivedEntitiesOf(Collection<Long> archivedIds, QNameIds ids) {
+        long entityListsId = ids.id(ClosureFields.ENTITY_LISTS);
+        return findEntities(archivedIds, partition -> query.archivedEntities(partition, entityListsId));
+    }
+
+    /**
+     * @param uuids the uuids of documents found in the index
+     * @return the database ids of the nodes of the configured store with these uuids
+     */
+    public List<Long> nodeIdsByUuid(Collection<String> uuids) {
+        List<Long> nodeIds = new ArrayList<>();
+        for (List<String> partition : Partitions.of(uuids, query.batchSize())) {
+            for (EntityNode node : jdbc.query(DatalistLineQuery.NODES_BY_UUID_SQL, query.nodesByUuid(partition),
                     DatalistLineReader::mapEntity)) {
-                entities.putIfAbsent(entity.id(), entity);
+                nodeIds.add(node.id());
             }
         }
-        return new ArrayList<>(entities.values());
+        return nodeIds;
+    }
+
+    /**
+     * @param uuid the uuid of a node
+     * @return its node reference in the configured store
+     */
+    public String nodeRef(String uuid) {
+        return query.nodeRef(uuid);
     }
 
     /**
@@ -132,7 +162,7 @@ public class DatalistLineReader {
         List<LineRow> lines = new ArrayList<>();
         List<LineValue> values = new ArrayList<>();
         for (List<Long> partition : Partitions.of(entityIds, query.batchSize())) {
-            lines.addAll(jdbc.query(DatalistLineQuery.LINES_SQL, lineParameters(partition, ids, false), DatalistLineReader::mapLine));
+            lines.addAll(jdbc.query(DatalistLineQuery.LINES_SQL, lineParameters(partition, ids, false), this::mapLine));
             values.addAll(readValues(partition, ids));
         }
         if (LOGGER.isDebugEnabled()) {
@@ -157,6 +187,17 @@ public class DatalistLineReader {
         };
     }
 
+    private List<EntityNode> findEntities(Collection<Long> nodeIds, Function<List<Long>, MapSqlParameterSource> parameters) {
+        Map<Long, EntityNode> entities = new LinkedHashMap<>();
+        for (List<Long> partition : Partitions.of(nodeIds, query.batchSize())) {
+            for (EntityNode entity : jdbc.query(DatalistLineQuery.ENTITIES_SQL, parameters.apply(partition),
+                    DatalistLineReader::mapEntity)) {
+                entities.putIfAbsent(entity.id(), entity);
+            }
+        }
+        return new ArrayList<>(entities.values());
+    }
+
     private List<LineValue> readValues(List<Long> partition, QNameIds ids) {
         List<LineValue> values = new ArrayList<>();
         for (LineValue value : jdbc.query(DatalistLineQuery.LINE_PROPERTIES_SQL, lineParameters(partition, ids, false),
@@ -179,8 +220,9 @@ public class DatalistLineReader {
         return new EntityNode(resultSet.getLong(COLUMN_FIRST), resultSet.getString(COLUMN_SECOND));
     }
 
-    private static LineRow mapLine(ResultSet resultSet, int rowNum) throws SQLException {
-        return new LineRow(resultSet.getLong(COLUMN_FIRST), resultSet.getLong(COLUMN_SECOND), resultSet.getLong(COLUMN_THIRD));
+    private LineRow mapLine(ResultSet resultSet, int rowNum) throws SQLException {
+        return new LineRow(resultSet.getLong(COLUMN_FIRST), resultSet.getLong(COLUMN_SECOND), resultSet.getLong(COLUMN_THIRD),
+                query.nodeRef(resultSet.getString(COLUMN_LINE_UUID)));
     }
 
     private static LineValue mapProperty(ResultSet resultSet, int rowNum) throws SQLException {

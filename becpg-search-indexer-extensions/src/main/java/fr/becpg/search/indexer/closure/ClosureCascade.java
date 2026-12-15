@@ -40,10 +40,11 @@ import org.slf4j.LoggerFactory;
 /**
  * Propagates the change of a chunk to the entities whose closures depend on it.
  * <p>
- * Two propagations, both within the {@link CascadeBudget} of the cycle:
+ * Three propagations, all within the {@link CascadeBudget} of the cycle:
  * <ul>
  * <li>where-used: when the composition, packaging or process closure of a written entity changed, every entity above it (at every level) gets its where-used fields recomputed;</li>
- * <li>references: the products listed by a written collection or specification, assigned to a written specification, or still indexed as referencing it, get their collection and specification fields recomputed, so a product removed from a list loses the value too.</li>
+ * <li>references: the products listed by a written collection or specification, assigned to a written specification, or still indexed as referencing it, get their collection and specification fields recomputed, so a product removed from a list loses the value too;</li>
+ * <li>removals: the entities still indexed with a deleted or archived node in a closure field (every level above it, the products of a collection or specification) get all their closures recomputed.</li>
  * </ul>
  * The entities written by the chunk itself are skipped: their fields were just written.
  */
@@ -53,6 +54,7 @@ public class ClosureCascade {
 
     private static final String WHERE_USED = "where-used";
     private static final String REFERENCES = "collections and specifications";
+    private static final String REMOVALS = "deleted or archived entities";
 
     private final ClosureReader reader;
     private final EntityDocumentGateway gateway;
@@ -81,6 +83,41 @@ public class ClosureCascade {
      * @param ids the qname ids of the chunk
      */
     public record CascadeRequest(String index, List<EntityNode> written, Set<Long> whereUsedChanged, ClosureQNameIds ids) {
+    }
+
+    /**
+     * What a chunk removed from the repository.
+     *
+     * @param index the index or alias name
+     * @param removedUuids the uuids of the deleted or archived nodes, which are the ids of their documents
+     * @param written the entities whose fields the chunk wrote, skipped
+     * @param ids the qname ids of the chunk
+     */
+    public record RemovalRequest(String index, Set<String> removedUuids, List<EntityNode> written, ClosureQNameIds ids) {
+    }
+
+    /**
+     * Recomputes the closures of the entities still indexed as using or referencing removed nodes.
+     * <p>
+     * A deleted or archived node has lost its associations in the database, so the entities above it are found in the index: their closure fields hold its node reference. Their closures are read again from the database, without it.
+     *
+     * @param request what the chunk removed
+     * @throws UncheckedIOException if the search engine cannot be reached
+     */
+    public void propagateRemoval(RemovalRequest request) {
+        if (request.removedUuids().isEmpty()) {
+            return;
+        }
+        if (budget.remaining() == 0) {
+            budget.refuseUnknown(REMOVALS);
+            return;
+        }
+        Set<Long> writtenIds = new HashSet<>(EntityDocumentWriter.idsOf(request.written()));
+        List<EntityNode> referencing = budget.take(excluding(referencingRemoved(request), writtenIds), REMOVALS);
+        write(request.index(), referencing, ClosureScope.ALL, request.ids());
+        if (LOGGER.isDebugEnabled()) {
+            LOGGER.debug("Closure cascade of {} removed nodes: {} entities", request.removedUuids().size(), referencing.size());
+        }
     }
 
     /**
@@ -154,15 +191,40 @@ public class ClosureCascade {
         }
     }
 
+    private List<EntityNode> referencingRemoved(RemovalRequest request) {
+        List<String> nodeRefs = new ArrayList<>();
+        for (String uuid : request.removedUuids()) {
+            nodeRefs.add(reader.nodeRef(uuid));
+        }
+        List<String> found;
+        try {
+            found = gateway.findReferencing(request.index(), ClosureFields.allFields(), nodeRefs,
+                    lookupLimit(request.written().size()));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot find the documents referencing the removed nodes", e);
+        }
+        List<String> live = new ArrayList<>(found);
+        live.removeAll(request.removedUuids());
+        return reader.nodesByUuid(live);
+    }
+
     private int lookupLimit(CascadeRequest request) {
-        return (int) Math.min(Integer.MAX_VALUE, (long) budget.remaining() + request.written().size() + 1);
+        return lookupLimit(request.written().size());
+    }
+
+    private int lookupLimit(int writtenCount) {
+        return (int) Math.min(Integer.MAX_VALUE, (long) budget.remaining() + writtenCount + 1);
     }
 
     private void write(CascadeRequest request, List<EntityNode> nodes, ClosureScope scope) {
+        write(request.index(), nodes, scope, request.ids());
+    }
+
+    private void write(String index, List<EntityNode> nodes, ClosureScope scope, ClosureQNameIds ids) {
         if (nodes.isEmpty()) {
             return;
         }
-        Map<Long, Map<String, List<String>>> values = reader.read(EntityDocumentWriter.idsOf(nodes), scope, request.ids());
-        writer.write(request.index(), EntityDocumentWriter.documentsOf(nodes, values));
+        Map<Long, Map<String, List<String>>> values = reader.read(EntityDocumentWriter.idsOf(nodes), scope, ids);
+        writer.write(index, EntityDocumentWriter.documentsOf(nodes, values));
     }
 }

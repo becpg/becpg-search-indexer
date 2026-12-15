@@ -65,6 +65,7 @@ class EntityEnrichmentTest {
     private final ClosureCascade cascade = mock(ClosureCascade.class);
     private final EntityMappingRegistrar registrar = mock(EntityMappingRegistrar.class);
     private final EntityDocumentGateway gateway = mock(EntityDocumentGateway.class);
+    private final RemovedNodeHandler removals = mock(RemovedNodeHandler.class);
 
     @BeforeEach
     void mapsTheIndex() {
@@ -77,7 +78,7 @@ class EntityEnrichmentTest {
     void refusedMappingWritesNothing() {
         when(registrar.ensureMapping(INDEX)).thenReturn(false);
 
-        enrichment(true).enrich(List.of(1L));
+        enrichment(true).enrich(EnrichmentRequest.ofNodes(Set.of(1L)));
 
         verifyNoInteractions(resolver, gateway);
     }
@@ -86,7 +87,7 @@ class EntityEnrichmentTest {
     void nodesWithoutEntityWriteNothing() throws IOException {
         when(lineReader.entitiesOf(anyCollection(), any(QNameIds.class))).thenReturn(List.of());
 
-        enrichment(true).enrich(List.of(1L));
+        enrichment(true).enrich(EnrichmentRequest.ofNodes(Set.of(1L)));
 
         verify(gateway, never()).partialUpdate(any(String.class), anyMap());
     }
@@ -98,7 +99,7 @@ class EntityEnrichmentTest {
         when(closureReader.read(anyCollection(), eq(ClosureScope.ALL), any(ClosureQNameIds.class)))
                 .thenReturn(Map.of(7L, Map.of(ClosureFields.COLLECTIONS, List.of("c"))));
 
-        enrichment(true).enrich(List.of(1L));
+        enrichment(true).enrich(EnrichmentRequest.ofNodes(Set.of(1L)));
 
         verify(gateway).partialUpdate(INDEX, Map.of("u7", Map.of("dl_nutList", List.of(), ClosureFields.COLLECTIONS, List.of("c"))));
     }
@@ -111,7 +112,7 @@ class EntityEnrichmentTest {
         when(gateway.readKeywordFields(eq(INDEX), anyCollection(), anyCollection()))
                 .thenReturn(Map.of("u7", Map.of("becpg_wused_compo", List.of("old"))));
 
-        enrichment(true).enrich(List.of(1L));
+        enrichment(true).enrich(EnrichmentRequest.ofNodes(Set.of(1L)));
 
         verify(cascade).propagate(new ClosureCascade.CascadeRequest(INDEX, List.of(ENTITY), Set.of(7L),
                 new QNameIds(Map.of()).closureIds()));
@@ -122,7 +123,7 @@ class EntityEnrichmentTest {
         when(lineReader.entitiesOf(anyCollection(), any(QNameIds.class))).thenReturn(List.of(ENTITY));
         when(lineReader.read(anyCollection(), any(QNameIds.class))).thenReturn(Map.of(7L, Map.of("dl_nutList", List.of())));
 
-        enrichment(false).enrich(List.of(1L));
+        enrichment(false).enrich(EnrichmentRequest.ofNodes(Set.of(1L)));
 
         verify(gateway, never()).readKeywordFields(any(String.class), anyCollection(), anyCollection());
         verify(gateway).partialUpdate(INDEX, Map.of("u7", Map.of("dl_nutList", List.of())));
@@ -130,15 +131,49 @@ class EntityEnrichmentTest {
 
     @Test
     void noNodeDoesNothing() {
-        enrichment(true).enrich(List.of());
+        enrichment(true).enrich(EnrichmentRequest.ofNodes(Set.of()));
 
         verifyNoInteractions(registrar);
+    }
+
+    @Test
+    void reEnrichesTheOwnersOfRemovedLinesAndPropagatesTheRemoval() {
+        when(removals.ownersOfRemovedLines(INDEX, Set.of("l5"))).thenReturn(List.of(7L));
+        when(lineReader.entitiesOf(anyCollection(), any(QNameIds.class))).thenReturn(List.of(ENTITY));
+
+        enrichment(true).enrich(new EnrichmentRequest(Set.of(), Set.of(), Set.of("l5")));
+
+        verify(lineReader).entitiesOf(eq(Set.of(7L)), any(QNameIds.class));
+        verify(cascade).propagateRemoval(new ClosureCascade.RemovalRequest(INDEX, Set.of("l5"), List.of(ENTITY),
+                new QNameIds(Map.of()).closureIds()));
+    }
+
+    @Test
+    void clearsTheArchivedEntitiesAndRemovesThemFromTheClosures() {
+        EntityNode archived = new EntityNode(30L, "u30");
+        when(removals.archivedEntities(eq(Set.of(30L)), any(QNameIds.class))).thenReturn(List.of(archived));
+        when(lineReader.entitiesOf(anyCollection(), any(QNameIds.class))).thenReturn(List.of());
+
+        enrichment(true).enrich(new EnrichmentRequest(Set.of(), Set.of(30L), Set.of()));
+
+        verify(removals).clear(INDEX, List.of(archived));
+        verify(cascade).propagateRemoval(new ClosureCascade.RemovalRequest(INDEX, Set.of("u30"), List.of(),
+                new QNameIds(Map.of()).closureIds()));
+    }
+
+    @Test
+    void withoutRemovalNothingIsPropagated() {
+        when(lineReader.entitiesOf(anyCollection(), any(QNameIds.class))).thenReturn(List.of());
+
+        enrichment(true).enrich(EnrichmentRequest.ofNodes(Set.of(1L)));
+
+        verify(cascade, never()).propagateRemoval(any(ClosureCascade.RemovalRequest.class));
     }
 
     private EntityEnrichment enrichment(boolean closures) {
         Optional<ClosureSupport> support = closures ? Optional.of(new ClosureSupport(closureReader, cascade)) : Optional.empty();
         EntityEnrichment.EnrichmentParts parts = new EntityEnrichment.EnrichmentParts(resolver, lineReader, support, registrar,
-                gateway, new EntityDocumentWriter(gateway, 10));
+                gateway, new EntityDocumentWriter(gateway, 10), removals);
         return new EntityEnrichment(parts, () -> INDEX);
     }
 }

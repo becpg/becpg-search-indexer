@@ -115,6 +115,39 @@ class DatalistLineReaderTest {
         assertThat(mapper.getValue().mapRow(resultSet, 0)).isEqualTo(new LineValue(100L, 20L, "workspace://SpacesStore/u1"));
     }
 
+    @Test
+    void mapsALineRowWithItsNodeReference() throws SQLException {
+        ArgumentCaptor<RowMapper<LineRow>> mapper = rowMapperCaptor();
+        when(jdbc.query(any(String.class), any(SqlParameterSource.class), anyRowMapper())).thenReturn(List.of());
+        when(jdbc.query(eq(DatalistLineQuery.LINES_SQL), any(SqlParameterSource.class), mapper.capture())).thenReturn(List.of());
+        reader(model).read(List.of(1L), ids);
+        ResultSet resultSet = mock(ResultSet.class);
+        when(resultSet.getLong(1)).thenReturn(7L);
+        when(resultSet.getLong(2)).thenReturn(100L);
+        when(resultSet.getLong(3)).thenReturn(1L);
+        when(resultSet.getString(4)).thenReturn("l1");
+
+        assertThat(mapper.getValue().mapRow(resultSet, 0)).isEqualTo(new LineRow(7L, 100L, 1L, "workspace://SpacesStore/l1"));
+    }
+
+    @Test
+    void archivedEntitiesAreReadFromTheArchiveStore() {
+        ArgumentCaptor<SqlParameterSource> parameters = ArgumentCaptor.forClass(SqlParameterSource.class);
+        when(jdbc.query(eq(DatalistLineQuery.ENTITIES_SQL), parameters.capture(), anyRowMapper()))
+                .thenReturn(List.of(new EntityNode(7L, "u7")));
+
+        assertThat(reader(model).archivedEntitiesOf(List.of(1L), ids)).containsExactly(new EntityNode(7L, "u7"));
+        assertThat(parameters.getValue().getValue(DatalistLineQuery.PARAM_PROTOCOL)).isEqualTo("archive");
+    }
+
+    @Test
+    void readsTheNodeIdsOfUuidsPerPartition() {
+        when(jdbc.query(eq(DatalistLineQuery.NODES_BY_UUID_SQL), any(SqlParameterSource.class), anyRowMapper()))
+                .thenReturn(List.of(new EntityNode(7L, "u7"), new EntityNode(8L, "u8")), List.of(new EntityNode(9L, "u9")));
+
+        assertThat(reader(model).nodeIdsByUuid(List.of("u7", "u8", "u9"))).containsExactly(7L, 8L, 9L);
+    }
+
     private DatalistLineReader reader(DatalistModel datalistModel) {
         return new DatalistLineReader(jdbc, new DatalistLineQuery("workspace://SpacesStore", 2), datalistModel,
                 new NestedLineAssembler(datalistModel, 100));

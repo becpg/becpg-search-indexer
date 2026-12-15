@@ -32,6 +32,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -66,6 +67,43 @@ class OpenSearchEntityDocumentGatewayTest {
         ArgumentCaptor<SearchRequest> request = ArgumentCaptor.forClass(SearchRequest.class);
         verify(client).search(request.capture(), eq(JsonData.class));
         assertThat(request.getValue().size()).isEqualTo(OpenSearchEntityDocumentGateway.MAX_RESULT_WINDOW);
+    }
+
+    @Test
+    void nestedLookupSearchesTheLineReferenceOfEveryListInOneQuery() {
+        String json = OpenSearchEntityDocumentGateway.nestedValuesQuery(List.of("dl_ingList.LINE_ID", "dl_nutList.LINE_ID"),
+                List.of("workspace://SpacesStore/a", "workspace://SpacesStore/b")).toJsonString();
+
+        assertThat(json).isEqualTo("{\"bool\":{\"minimum_should_match\":\"1\",\"should\":["
+                + "{\"nested\":{\"path\":\"dl_ingList\",\"query\":{\"terms\":{\"dl_ingList.LINE_ID\":"
+                + "[\"workspace://SpacesStore/a\",\"workspace://SpacesStore/b\"]}}}},"
+                + "{\"nested\":{\"path\":\"dl_nutList\",\"query\":{\"terms\":{\"dl_nutList.LINE_ID\":"
+                + "[\"workspace://SpacesStore/a\",\"workspace://SpacesStore/b\"]}}}}]}}");
+    }
+
+    @Test
+    void nestedLookupIsOneSearchWithoutSourceWithinTheResultWindow() throws IOException {
+        OpenSearchClient client = mock(OpenSearchClient.class);
+        when(client.search(any(SearchRequest.class), eq(JsonData.class))).thenThrow(new IOException("stop"));
+        OpenSearchEntityDocumentGateway gateway = new OpenSearchEntityDocumentGateway(client);
+
+        assertThrows(IOException.class, () -> gateway.findByNestedValues("becpg", List.of("dl_ingList.LINE_ID"),
+                List.of("workspace://SpacesStore/a"), 20_000));
+
+        ArgumentCaptor<SearchRequest> request = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(client).search(request.capture(), eq(JsonData.class));
+        assertThat(request.getValue().size()).isEqualTo(OpenSearchEntityDocumentGateway.MAX_RESULT_WINDOW);
+        assertThat(request.getValue().source().fetch()).isFalse();
+    }
+
+    @Test
+    void nestedLookupWithoutPathOrValueSearchesNothing() throws IOException {
+        OpenSearchClient client = mock(OpenSearchClient.class);
+        OpenSearchEntityDocumentGateway gateway = new OpenSearchEntityDocumentGateway(client);
+
+        assertThat(gateway.findByNestedValues("becpg", List.of(), List.of("a"), 10)).isEmpty();
+        assertThat(gateway.findByNestedValues("becpg", List.of("dl_ingList.LINE_ID"), List.of(), 10)).isEmpty();
+        verifyNoInteractions(client);
     }
 
     @Test

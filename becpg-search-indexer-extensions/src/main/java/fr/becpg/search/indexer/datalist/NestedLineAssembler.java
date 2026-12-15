@@ -39,7 +39,7 @@ import org.slf4j.LoggerFactory;
 /**
  * Turns the line rows of a chunk into the nested data list fields of each entity document.
  * <p>
- * Every nested field of the model is present for every entity, empty when the entity has no such line, so a partial update clears the lines removed since the last write. Inside an element, a field with one value is written as a scalar and a field with several values (multi-valued property, multilingual text, association with several targets) as an array. A line with no configured value is not written. An entity keeps at most {@code maxLinesPerEntity} lines over all its lists, under the {@code index.mapping.nested_objects.limit} of the index (10 000 by default); the lines beyond are dropped with a WARN.
+ * Every nested field of the model is present for every entity, empty when the entity has no such line, so a partial update clears the lines removed since the last write. Inside an element, a field with one value is written as a scalar and a field with several values (multi-valued property, multilingual text, association with several targets) as an array. Every element starts with the node reference of its line ({@value DatalistType#LINE_ID_FIELD}), so a deleted line leads back to its entity document. A line with no configured value is not written. An entity keeps at most {@code maxLinesPerEntity} lines over all its lists, under the {@code index.mapping.nested_objects.limit} of the index (10 000 by default); the lines beyond are dropped with a WARN.
  */
 public class NestedLineAssembler {
 
@@ -105,14 +105,21 @@ public class NestedLineAssembler {
         if (fields == null || type.isEmpty()) {
             return;
         }
-        Map<String, Object> element = elementOf(type.get().name(), valuesByLine.getOrDefault(line.lineId(), List.of()), ids);
-        if (element.isEmpty()) {
+        Map<String, Object> values = elementOf(type.get().name(), valuesByLine.getOrDefault(line.lineId(), List.of()), ids);
+        if (values.isEmpty()) {
             return;
         }
         int count = lineCounts.merge(line.entityId(), 1, Integer::sum);
         if (count <= maxLinesPerEntity) {
-            nestedList(fields, type.get().fieldName()).add(element);
+            nestedList(fields, type.get().fieldName()).add(identifiedElement(line, values));
         }
+    }
+
+    private static Map<String, Object> identifiedElement(LineRow line, Map<String, Object> values) {
+        Map<String, Object> element = new LinkedHashMap<>();
+        element.put(DatalistType.LINE_ID_FIELD, line.lineRef());
+        element.putAll(values);
+        return element;
     }
 
     @SuppressWarnings("unchecked")

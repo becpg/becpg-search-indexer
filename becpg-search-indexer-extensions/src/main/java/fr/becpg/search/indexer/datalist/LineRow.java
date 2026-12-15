@@ -31,6 +31,7 @@ package fr.becpg.search.indexer.datalist;
  * @param entityId the database id of the entity
  * @param lineId the database id of the line
  * @param typeId the qname id of the list item type of the line
+ * @param lineRef the node reference of the line, {@code protocol://identifier/uuid}
  */
-public record LineRow(long entityId, long lineId, long typeId) {
+public record LineRow(long entityId, long lineId, long typeId, String lineRef) {
 }

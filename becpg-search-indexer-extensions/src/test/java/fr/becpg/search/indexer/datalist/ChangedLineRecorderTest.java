@@ -75,6 +75,47 @@ class ChangedLineRecorderTest {
         assertThat(recorder.drain()).isEmpty();
     }
 
+    @Test
+    void recordsTheUuidOfAPurgedNodeWhateverItsType() {
+        AlfrescoNode purged = node(5L, "http://www.alfresco.org/model/system/1.0", "deleted");
+        purged.setNodeRef("workspace://SpacesStore/l5");
+
+        recorder.record(purged);
+
+        assertThat(recorder.drainRemoved()).containsExactly("l5");
+        assertThat(recorder.drain()).isEmpty();
+    }
+
+    @Test
+    void anArchivedLineIsARemovedNodeNotAChangedLine() {
+        AlfrescoNode archived = node(6L, BECPG_URI, "nutList");
+        archived.setProtocol("archive");
+        archived.setNodeRef("archive://SpacesStore/l6");
+
+        recorder.record(archived);
+
+        assertThat(recorder.drainRemoved()).containsExactly("l6");
+        assertThat(recorder.drain()).isEmpty();
+    }
+
+    @Test
+    void restoredRemovedNodesAreDrainedAgainOnce() {
+        recorder.restoreRemoved(Set.of("l7"));
+
+        assertThat(recorder.drainRemoved()).containsExactly("l7");
+        assertThat(recorder.drainRemoved()).isEmpty();
+    }
+
+    @Test
+    void aRemovedNodeWithoutReferenceIsIgnored() {
+        AlfrescoNode archived = node(8L, BECPG_URI, "finishedProduct");
+        archived.setProtocol("archive");
+
+        recorder.record(archived);
+
+        assertThat(recorder.drainRemoved()).isEmpty();
+    }
+
     static AlfrescoNode node(long id, String uri, String localName) {
         QName type = new QName();
         type.setUri(uri);

@@ -58,26 +58,27 @@ class NestedLineAssemblerTest {
         List<LineValue> values = List.of(new LineValue(100L, ING, "ref-ing"), new LineValue(100L, QTY, 12.5d),
                 new LineValue(100L, FLAGS, "a"), new LineValue(100L, FLAGS, "b"));
 
-        Map<Long, Map<String, Object>> fields = assembler(10).assemble(List.of(7L), ids, List.of(new LineRow(7L, 100L, ING_LIST)),
+        Map<Long, Map<String, Object>> fields = assembler(10).assemble(List.of(7L), ids, List.of(new LineRow(7L, 100L, ING_LIST, "ref-100")),
                 values);
 
-        assertThat(fields.get(7L).get("dl_ingList")).isEqualTo(List.of(Map.of("bcpg%3AingListIng", "ref-ing",
-                "bcpg%3AingListQtyPerc", 12.5d, "bcpg%3AingListFlags", List.of("a", "b"))));
+        assertThat(fields.get(7L).get("dl_ingList")).isEqualTo(List.of(Map.of(DatalistType.LINE_ID_FIELD, "ref-100",
+                "bcpg%3AingListIng", "ref-ing", "bcpg%3AingListQtyPerc", 12.5d, "bcpg%3AingListFlags", List.of("a", "b"))));
     }
 
     @Test
     void ignoresAFieldThatTheListTypeDoesNotHave() {
         List<LineValue> values = List.of(new LineValue(100L, NUT, "ref-nut"), new LineValue(100L, ING, "ref-ing"));
 
-        Map<Long, Map<String, Object>> fields = assembler(10).assemble(List.of(7L), ids, List.of(new LineRow(7L, 100L, ING_LIST)),
+        Map<Long, Map<String, Object>> fields = assembler(10).assemble(List.of(7L), ids, List.of(new LineRow(7L, 100L, ING_LIST, "ref-100")),
                 values);
 
-        assertThat(fields.get(7L).get("dl_ingList")).isEqualTo(List.of(Map.of("bcpg%3AingListIng", "ref-ing")));
+        assertThat(fields.get(7L).get("dl_ingList")).isEqualTo(List.of(Map.of(DatalistType.LINE_ID_FIELD, "ref-100",
+                "bcpg%3AingListIng", "ref-ing")));
     }
 
     @Test
     void skipsALineWithoutConfiguredValue() {
-        Map<Long, Map<String, Object>> fields = assembler(10).assemble(List.of(7L), ids, List.of(new LineRow(7L, 100L, NUT_LIST)),
+        Map<Long, Map<String, Object>> fields = assembler(10).assemble(List.of(7L), ids, List.of(new LineRow(7L, 100L, NUT_LIST, "ref-100")),
                 List.of());
 
         assertThat(fields.get(7L).get("dl_nutList")).isEqualTo(List.of());
@@ -85,7 +86,7 @@ class NestedLineAssemblerTest {
 
     @Test
     void keepsAtMostTheConfiguredLinesPerEntity() {
-        List<LineRow> lines = List.of(new LineRow(7L, 100L, NUT_LIST), new LineRow(7L, 101L, NUT_LIST), new LineRow(7L, 102L, NUT_LIST));
+        List<LineRow> lines = List.of(new LineRow(7L, 100L, NUT_LIST, "ref-100"), new LineRow(7L, 101L, NUT_LIST, "ref-101"), new LineRow(7L, 102L, NUT_LIST, "ref-102"));
         List<LineValue> values = List.of(new LineValue(100L, NUT, "a"), new LineValue(101L, NUT, "b"), new LineValue(102L, NUT, "c"));
 
         Map<Long, Map<String, Object>> fields = assembler(2).assemble(List.of(7L), ids, lines, values);
@@ -95,13 +96,23 @@ class NestedLineAssemblerTest {
 
     @Test
     void ignoresLinesOfAnotherEntityOrType() {
-        List<LineRow> lines = List.of(new LineRow(8L, 100L, NUT_LIST), new LineRow(7L, 101L, 99L));
+        List<LineRow> lines = List.of(new LineRow(8L, 100L, NUT_LIST, "ref-100"), new LineRow(7L, 101L, 99L, "ref-101"));
 
         Map<Long, Map<String, Object>> fields = assembler(10).assemble(List.of(7L), ids, lines,
                 List.of(new LineValue(101L, NUT, "a")));
 
         assertThat(fields).containsOnlyKeys(7L);
         assertThat(fields.get(7L).get("dl_nutList")).isEqualTo(List.of());
+    }
+
+    @Test
+    void theLineReferenceComesFirstInTheElement() {
+        Map<Long, Map<String, Object>> fields = assembler(10).assemble(List.of(7L), ids,
+                List.of(new LineRow(7L, 100L, NUT_LIST, "workspace://SpacesStore/l1")), List.of(new LineValue(100L, NUT, "a")));
+
+        Map<?, ?> element = (Map<?, ?>) ((List<?>) fields.get(7L).get("dl_nutList")).get(0);
+        assertThat(element.keySet().iterator().next()).isEqualTo(DatalistType.LINE_ID_FIELD);
+        assertThat(element.get(DatalistType.LINE_ID_FIELD)).isEqualTo("workspace://SpacesStore/l1");
     }
 
     private NestedLineAssembler assembler(int maxLines) {

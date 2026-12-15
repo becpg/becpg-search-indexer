@@ -68,6 +68,29 @@ class DatalistLineQueryTest {
     }
 
     @Test
+    void archivedEntitiesAreLookedForInTheArchiveStore() {
+        MapSqlParameterSource parameters = query.archivedEntities(List.of(1L), 5L);
+
+        assertThat(parameters.getValue(DatalistLineQuery.PARAM_PROTOCOL)).isEqualTo("archive");
+        assertThat(parameters.getValue(DatalistLineQuery.PARAM_IDENTIFIER)).isEqualTo("SpacesStore");
+        assertThat(parameters.getValue(DatalistLineQuery.PARAM_NODE_IDS)).isEqualTo(List.of(1L));
+    }
+
+    @Test
+    void nodesByUuidBindTheConfiguredStore() {
+        MapSqlParameterSource parameters = query.nodesByUuid(List.of("u1"));
+
+        assertThat(parameters.getValue(DatalistLineQuery.PARAM_UUIDS)).isEqualTo(List.of("u1"));
+        assertThat(parameters.getValue(DatalistLineQuery.PARAM_PROTOCOL)).isEqualTo("workspace");
+    }
+
+    @Test
+    void linesReadTheirUuidForTheLineReference() {
+        assertThat(DatalistLineQuery.LINES_SQL).startsWith("SELECT ea.parent_node_id, i.id, i.type_qname_id, i.uuid\n");
+        assertThat(query.nodeRef("u1")).isEqualTo("workspace://SpacesStore/u1");
+    }
+
+    @Test
     void rejectsAnInvalidStoreOrBatchSize() {
         assertThrows(IllegalArgumentException.class, () -> new DatalistLineQuery("SpacesStore", 1));
         assertThrows(IllegalArgumentException.class, () -> new DatalistLineQuery("workspace://SpacesStore", 0));
