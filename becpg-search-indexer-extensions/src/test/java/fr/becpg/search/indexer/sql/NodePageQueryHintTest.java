@@ -31,7 +31,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 
+import java.lang.reflect.Field;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+
+import org.alfresco.database.connector.AlfrescoMetadataRepository;
+import org.alfresco.database.connector.JdbcMetadataRepository;
+import org.alfresco.database.connector.MetadataRepositoryTransactionDecorator;
+import org.alfresco.database.connector.SqlMetadataRepository;
+import org.alfresco.database.connector.config.DatabaseProperties;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.jdbc.core.JdbcOperations;
 
 class NodePageQueryHintTest {
@@ -65,5 +77,20 @@ class NodePageQueryHintTest {
 
         assertTrue(template.getParsedSql(BY_ID).toString().contains(NodePageQueryHint.HINT));
         assertEquals(BY_DATE, template.getParsedSql(BY_DATE).toString());
+    }
+
+    @Test
+    void theConnectorRepositoryBehindItsDecoratorsGetsTheHintingTemplate() throws ReflectiveOperationException {
+        SqlMetadataRepository repository = new SqlMetadataRepository(new JdbcTemplate(), new DatabaseProperties());
+        ProxyFactory proxyFactory = new ProxyFactory(new MetadataRepositoryTransactionDecorator(repository, new TransactionTemplate()));
+        proxyFactory.addInterface(AlfrescoMetadataRepository.class);
+
+        int installed = NodePageHintConfiguration.install(proxyFactory.getProxy(),
+                Collections.newSetFromMap(new IdentityHashMap<>()), 0);
+
+        Field template = JdbcMetadataRepository.class.getDeclaredField("jdbcTemplate");
+        template.setAccessible(true);
+        assertEquals(1, installed);
+        assertTrue(template.get(repository) instanceof HintingNamedParameterJdbcTemplate);
     }
 }

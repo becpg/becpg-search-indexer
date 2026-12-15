@@ -38,6 +38,7 @@ import org.alfresco.database.connector.AlfrescoMetadataRepository;
 import org.alfresco.database.connector.JdbcMetadataRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.aop.framework.Advised;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -49,7 +50,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
  * Gives the upstream database connector a {@link HintingNamedParameterJdbcTemplate}. On by default, off with
  * {@code becpg.indexing.node-page-hint.enabled=false} (MySQL 8 optimizer hints, plain comments for other databases).
  * <p>
- * The connector repository is hidden behind its transaction and retry decorators, and its beans are created before
+ * The connector repository is hidden behind its transaction and retry decorators (Spring AOP proxies), and its beans are created before
  * the post-processors are registered: once every singleton exists, the decorators are walked down to the
  * {@link JdbcMetadataRepository} and its named parameter template is replaced, keeping the same JDBC template so that
  * the statements stay in the transaction the decorators open.
@@ -86,6 +87,9 @@ public class NodePageHintConfiguration {
         if (candidate instanceof JdbcMetadataRepository repository) {
             return hint(repository);
         }
+        if (candidate instanceof Advised advised) {
+            return install(targetOf(advised), visited, depth + 1);
+        }
         if (Proxy.isProxyClass(candidate.getClass())) {
             return install(Proxy.getInvocationHandler(candidate), visited, depth + 1);
         }
@@ -94,6 +98,15 @@ public class NodePageHintConfiguration {
             installed += install(delegate, visited, depth + 1);
         }
         return installed;
+    }
+
+    private static Object targetOf(Advised advised) {
+        try {
+            return advised.getTargetSource().getTarget();
+        } catch (Exception e) {
+            LOGGER.debug("Cannot read the target of {}: {}", advised, e.getMessage());
+            return null;
+        }
     }
 
     private static int hint(JdbcMetadataRepository repository) {
