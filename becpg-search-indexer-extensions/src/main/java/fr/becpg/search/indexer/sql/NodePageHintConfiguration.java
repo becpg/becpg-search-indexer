@@ -25,7 +25,10 @@
  */
 package fr.becpg.search.indexer.sql;
 
-import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -35,26 +38,32 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * Puts {@link HintingDataSource} behind every {@link JdbcTemplate}, which is what the upstream database connector reads
  * the nodes with. On by default, off with {@code becpg.indexing.node-page-hint.enabled=false} (MySQL only: the hints
  * are MySQL 8 optimizer hints, ignored as comments elsewhere).
+ * <p>
+ * Installed once every singleton exists rather than by a bean post-processor: the {@code jdbcTemplate} bean is created
+ * before the post-processors are registered. The connector keeps the same template instance and reads its data source
+ * on every statement, so the jobs started after the context refresh go through the hints.
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "becpg.indexing.node-page-hint", name = "enabled", matchIfMissing = true)
 public class NodePageHintConfiguration {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(NodePageHintConfiguration.class);
+
     /**
-     * @return the post-processor wrapping the data source of the JDBC templates
+     * @param templates the JDBC templates of the application
+     * @return the installer of the hinting data source
      */
     @Bean
-    public static BeanPostProcessor becpgNodePageHintPostProcessor() {
-        return new BeanPostProcessor() {
-
-            @Override
-            public Object postProcessAfterInitialization(Object bean, String beanName) {
-                if (bean instanceof JdbcTemplate template && template.getDataSource() != null
-                        && !(template.getDataSource() instanceof HintingDataSource)) {
+    public SmartInitializingSingleton becpgNodePageHintInstaller(ObjectProvider<JdbcTemplate> templates) {
+        return () -> {
+            int installed = 0;
+            for (JdbcTemplate template : templates) {
+                if (template.getDataSource() != null && !(template.getDataSource() instanceof HintingDataSource)) {
                     template.setDataSource(new HintingDataSource(template.getDataSource()));
+                    installed++;
                 }
-                return bean;
             }
+            LOGGER.info("MySQL node page hints installed on {} JDBC template(s)", installed);
         };
     }
 }
