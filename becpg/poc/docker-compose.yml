@@ -17,6 +17,8 @@ volumes:
   opensearch_data:
 
 services:
+  # search.solrTrackingSupport.enabled serves the content models to the indexer (/api/solr/modelsdiff and /model),
+  # which reads the namespace prefixes from them; the elasticsearch subsystem turns it off by default.
   # alfresco.cross.locale.datatype.N enables the exact term search ("=field:value") per data type, as the
   # Solr shared.properties did: without it AFTS refuses "=" on text and mltext properties.
   becpg:
@@ -37,6 +39,7 @@ services:
         -Delasticsearch.archive.indexName=becpg-archive
         -Dalfresco.cross.locale.datatype.0={http://www.alfresco.org/model/dictionary/1.0}text
         -Dalfresco.cross.locale.datatype.1={http://www.alfresco.org/model/dictionary/1.0}mltext
+        -Dsearch.solrTrackingSupport.enabled=true
         -Dbecpg.search.indexer.url=http://becpg-search-indexer:8080
         -Dbecpg.search.indexer.secret=${BECPG_ADMIN_SECRET:-poc-secret}
     mem_limit: 5g
