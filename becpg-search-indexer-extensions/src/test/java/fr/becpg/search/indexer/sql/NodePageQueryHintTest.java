@@ -39,11 +39,14 @@ import org.alfresco.database.connector.AlfrescoMetadataRepository;
 import org.alfresco.database.connector.JdbcMetadataRepository;
 import org.alfresco.database.connector.MetadataRepositoryTransactionDecorator;
 import org.alfresco.database.connector.SqlMetadataRepository;
+import org.alfresco.database.connector.MetadataRepositoryCachingDecorator;
 import org.alfresco.database.connector.config.DatabaseProperties;
+import org.alfresco.reindexing.retry.RetryProxyFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.backoff.ExponentialBackOff;
 import org.springframework.jdbc.core.JdbcOperations;
 
 class NodePageQueryHintTest {
@@ -87,6 +90,22 @@ class NodePageQueryHintTest {
 
         int installed = NodePageHintConfiguration.install(proxyFactory.getProxy(),
                 Collections.newSetFromMap(new IdentityHashMap<>()), 0);
+
+        Field template = JdbcMetadataRepository.class.getDeclaredField("jdbcTemplate");
+        template.setAccessible(true);
+        assertEquals(1, installed);
+        assertTrue(template.get(repository) instanceof HintingNamedParameterJdbcTemplate);
+    }
+
+    @Test
+    void theRepositoryBehindTheCachingAndRetryDecoratorsGetsTheHintingTemplate() throws ReflectiveOperationException {
+        SqlMetadataRepository repository = new SqlMetadataRepository(new JdbcTemplate(), new DatabaseProperties());
+        AlfrescoMetadataRepository retrying = RetryProxyFactory.createRetryProxy(
+                new MetadataRepositoryTransactionDecorator(repository, new TransactionTemplate()), AlfrescoMetadataRepository.class,
+                new ExponentialBackOff());
+        AlfrescoMetadataRepository bean = new MetadataRepositoryCachingDecorator(retrying, new DatabaseProperties());
+
+        int installed = NodePageHintConfiguration.install(bean, Collections.newSetFromMap(new IdentityHashMap<>()), 0);
 
         Field template = JdbcMetadataRepository.class.getDeclaredField("jdbcTemplate");
         template.setAccessible(true);
