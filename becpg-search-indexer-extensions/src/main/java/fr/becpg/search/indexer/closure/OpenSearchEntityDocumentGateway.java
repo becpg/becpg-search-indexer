@@ -1,0 +1,247 @@
+/*-
+ * #%L
+ * beCPG Search Indexer :: Extensions
+ * %%
+ * Copyright (C) 2026 Alfresco Software Limited
+ * %%
+ * This file is part of the Alfresco software.
+ * If the software was purchased under a paid Alfresco license, the terms of
+ * the paid license agreement will prevail.  Otherwise, the software is
+ * provided under the following open source license terms:
+ * 
+ * Alfresco is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ * 
+ * Alfresco is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ * 
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with Alfresco. If not, see <http://www.gnu.org/licenses/>.
+ * #L%
+ */
+package fr.becpg.search.indexer.closure;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import jakarta.json.JsonArray;
+import jakarta.json.JsonObject;
+import jakarta.json.JsonString;
+import jakarta.json.JsonValue;
+
+import org.opensearch.client.json.JsonData;
+import org.opensearch.client.opensearch.OpenSearchClient;
+import org.opensearch.client.opensearch._types.ErrorCause;
+import org.opensearch.client.opensearch._types.FieldValue;
+import org.opensearch.client.opensearch._types.OpenSearchException;
+import org.opensearch.client.opensearch._types.mapping.Property;
+import org.opensearch.client.opensearch._types.query_dsl.Query;
+import org.opensearch.client.opensearch.core.BulkRequest;
+import org.opensearch.client.opensearch.core.BulkResponse;
+import org.opensearch.client.opensearch.core.MgetRequest;
+import org.opensearch.client.opensearch.core.MgetResponse;
+import org.opensearch.client.opensearch.core.SearchRequest;
+import org.opensearch.client.opensearch.core.SearchResponse;
+import org.opensearch.client.opensearch.core.bulk.BulkOperation;
+import org.opensearch.client.opensearch.core.bulk.BulkResponseItem;
+import org.opensearch.client.opensearch.core.bulk.UpdateOperation;
+import org.opensearch.client.opensearch.core.mget.MultiGetResponseItem;
+import org.opensearch.client.opensearch.core.search.Hit;
+import org.opensearch.client.opensearch.indices.PutMappingRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * {@link EntityDocumentGateway} on the {@link OpenSearchClient} the upstream indexer configures.
+ * <p>
+ * The writes are {@code doc} partial updates: OpenSearch merges the fields into the stored source, the client never reads nor sends the rest of the document, and no script is compiled (the update script cache is already filled by the upstream writers).
+ */
+public class OpenSearchEntityDocumentGateway implements EntityDocumentGateway {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(OpenSearchEntityDocumentGateway.class);
+
+    private static final int RETRY_ON_CONFLICT = 3;
+    private static final int STATUS_BAD_REQUEST = 400;
+    private static final int STATUS_NOT_FOUND = 404;
+    private static final String DOCUMENT_MISSING = "document_missing_exception";
+    private static final Set<String> PERMANENT_MAPPING_ERRORS = Set.of("illegal_argument_exception", "mapper_parsing_exception");
+    private static final String MINIMUM_SHOULD_MATCH = "1";
+
+    private final OpenSearchClient client;
+
+    /**
+     * @param client the client configured by the upstream indexer
+     */
+    public OpenSearchEntityDocumentGateway(OpenSearchClient client) {
+        this.client = client;
+    }
+
+    @Override
+    public void putMapping(String index, Map<String, Property> properties) throws IOException {
+        PutMappingRequest request = PutMappingRequest.of(builder -> builder.index(index).properties(properties));
+        try {
+            client.indices().putMapping(request);
+        } catch (OpenSearchException e) {
+            if (isPermanentRejection(e)) {
+                throw new EntityMappingRejectedException("Mapping of the beCPG entity fields refused by " + index, e);
+            }
+            throw new IOException("Mapping of the beCPG entity fields failed with status " + e.status() + ", will be retried", e);
+        }
+    }
+
+    @Override
+    public Map<String, Map<String, List<String>>> readKeywordFields(String index, Collection<String> documentIds,
+            Collection<String> fields) throws IOException {
+        if (documentIds.isEmpty()) {
+            return Map.of();
+        }
+        MgetRequest request = MgetRequest.of(builder -> builder.index(index).ids(new ArrayList<>(documentIds))
+                .sourceIncludes(new ArrayList<>(fields)));
+        MgetResponse<JsonData> response = client.mget(request, JsonData.class);
+        return keywordFieldsByDocument(response.docs(), fields);
+    }
+
+    @Override
+    public List<String> findReferencing(String index, Collection<String> fields, Collection<String> values, int limit)
+            throws IOException {
+        if (fields.isEmpty() || values.isEmpty() || limit <= 0) {
+            return List.of();
+        }
+        SearchRequest request = SearchRequest.of(builder -> builder.index(index).size(limit)
+                .source(source -> source.fetch(false)).query(referencingQuery(fields, values)));
+        SearchResponse<JsonData> response = client.search(request, JsonData.class);
+        List<String> ids = new ArrayList<>();
+        for (Hit<JsonData> hit : response.hits().hits()) {
+            ids.add(hit.id());
+        }
+        return ids;
+    }
+
+    @Override
+    public void partialUpdate(String index, Map<String, Map<String, Object>> documents) throws IOException {
+        if (documents.isEmpty()) {
+            return;
+        }
+        List<BulkOperation> operations = new ArrayList<>(documents.size());
+        for (Map.Entry<String, Map<String, Object>> entry : documents.entrySet()) {
+            operations.add(updateOperation(index, entry.getKey(), entry.getValue()));
+        }
+        BulkResponse response = client.bulk(new BulkRequest.Builder().operations(operations).build());
+        if (response.errors()) {
+            failOnUpdateErrors(response.items());
+        }
+    }
+
+    /**
+     * Fails when an update failed for an existing document, so the chunk is retried; a missing document (not indexed, excluded type, deleted) is not an error.
+     *
+     * @param items the bulk response items
+     * @throws IOException if an item failed for another reason than a missing document
+     */
+    static void failOnUpdateErrors(List<BulkResponseItem> items) throws IOException {
+        List<String> failures = new ArrayList<>();
+        for (BulkResponseItem item : items) {
+            if (item.error() != null && !isDocumentMissing(item)) {
+                LOGGER.warn("Cannot write the beCPG fields of document {}: {}", item.id(), item.error().reason());
+                failures.add(item.id() + " (" + item.error().type() + ")");
+            }
+        }
+        if (!failures.isEmpty()) {
+            throw new IOException("Cannot write the beCPG fields of " + String.join(", ", failures));
+        }
+    }
+
+    /**
+     * @param e the error returned by the cluster
+     * @return whether the same mapping would be refused again
+     */
+    static boolean isPermanentRejection(OpenSearchException e) {
+        ErrorCause error = e.error();
+        return e.status() == STATUS_BAD_REQUEST && error != null && PERMANENT_MAPPING_ERRORS.contains(error.type());
+    }
+
+    /**
+     * @param items the multi-get items
+     * @param fields the fields read
+     * @return the values of the fields present, by document found
+     * @throws IOException if an item failed, so a document is never compared with unknown values
+     */
+    static Map<String, Map<String, List<String>>> keywordFieldsByDocument(List<MultiGetResponseItem<JsonData>> items,
+            Collection<String> fields) throws IOException {
+        Map<String, Map<String, List<String>>> valuesByDocument = new HashMap<>();
+        for (MultiGetResponseItem<JsonData> item : items) {
+            if (item.isFailure()) {
+                throw new IOException("Cannot read the beCPG fields of document " + item.failure().id());
+            }
+            if (item.result().found() && item.result().source() != null) {
+                valuesByDocument.put(item.result().id(), keywordFieldsOf(item.result().source().toJson(), fields));
+            }
+        }
+        return valuesByDocument;
+    }
+
+    /**
+     * @param source the filtered source of a document
+     * @param fields the fields read
+     * @return the string values of the fields present in the source, a single value read as a one-element list
+     */
+    static Map<String, List<String>> keywordFieldsOf(JsonValue source, Collection<String> fields) {
+        Map<String, List<String>> values = new HashMap<>();
+        if (source instanceof JsonObject object) {
+            for (String field : fields) {
+                if (object.containsKey(field)) {
+                    values.put(field, stringsOf(object.get(field)));
+                }
+            }
+        }
+        return values;
+    }
+
+    private static List<String> stringsOf(JsonValue value) {
+        List<String> strings = new ArrayList<>();
+        if (value instanceof JsonArray array) {
+            for (JsonValue element : array) {
+                if (element instanceof JsonString string) {
+                    strings.add(string.getString());
+                }
+            }
+        } else if (value instanceof JsonString string) {
+            strings.add(string.getString());
+        }
+        return strings;
+    }
+
+    private static Query referencingQuery(Collection<String> fields, Collection<String> values) {
+        List<FieldValue> terms = new ArrayList<>();
+        for (String value : values) {
+            terms.add(FieldValue.of(value));
+        }
+        List<Query> clauses = new ArrayList<>();
+        for (String field : fields) {
+            clauses.add(Query.of(query -> query.terms(t -> t.field(field).terms(list -> list.value(terms)))));
+        }
+        return Query.of(query -> query.bool(bool -> bool.should(clauses).minimumShouldMatch(MINIMUM_SHOULD_MATCH)));
+    }
+
+    private static boolean isDocumentMissing(BulkResponseItem item) {
+        return item.status() == STATUS_NOT_FOUND || DOCUMENT_MISSING.equals(item.error().type());
+    }
+
+    private static BulkOperation updateOperation(String index, String documentId, Map<String, Object> fields) {
+        return new BulkOperation.Builder().update(new UpdateOperation.Builder<Object>()
+                .index(index)
+                .id(documentId)
+                .retryOnConflict(RETRY_ON_CONFLICT)
+                .document(fields)
+                .build())
+                .build();
+    }
+}

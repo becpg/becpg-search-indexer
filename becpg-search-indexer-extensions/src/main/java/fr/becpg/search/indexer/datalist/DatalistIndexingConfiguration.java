@@ -1,0 +1,225 @@
+/*-
+ * #%L
+ * beCPG Search Indexer :: Extensions
+ * %%
+ * Copyright (C) 2026 Alfresco Software Limited
+ * %%
+ * This file is part of the Alfresco software.
+ * If the software was purchased under a paid Alfresco license, the terms of
+ * the paid license agreement will prevail.  Otherwise, the software is
+ * provided under the following open source license terms:
+ * 
+ * Alfresco is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ * 
+ * Alfresco is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ * 
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with Alfresco. If not, see <http://www.gnu.org/licenses/>.
+ * #L%
+ */
+package fr.becpg.search.indexer.datalist;
+
+import java.util.LinkedHashSet;
+import java.util.Optional;
+import java.util.Set;
+
+import org.opensearch.client.opensearch.OpenSearchClient;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+
+import org.alfresco.indexing.shared.ElasticsearchProperties;
+import org.alfresco.reindexing.config.PrefixNamespaceConfig;
+
+import fr.becpg.search.indexer.assoc.OpenSearchAssociationIndexGateway;
+import fr.becpg.search.indexer.closure.CascadeBudget;
+import fr.becpg.search.indexer.closure.ClosureCascade;
+import fr.becpg.search.indexer.closure.ClosureIndexingProperties;
+import fr.becpg.search.indexer.closure.ClosureQuery;
+import fr.becpg.search.indexer.closure.ClosureReader;
+import fr.becpg.search.indexer.closure.EntityDocumentGateway;
+import fr.becpg.search.indexer.closure.EntityDocumentWriter;
+import fr.becpg.search.indexer.closure.EntityMappingRegistrar;
+import fr.becpg.search.indexer.closure.OpenSearchEntityDocumentGateway;
+
+/**
+ * Wiring of the nested data lists ({@code becpg.datalist.enabled}) and of the closures ({@code becpg.closure.enabled}), both off by default.
+ * <p>
+ * Reuses the upstream beans like the association indexing: the {@link JdbcTemplate} on the repository database, the {@link OpenSearchClient}, {@link ElasticsearchProperties#getIndexName()} and {@link PrefixNamespaceConfig}. Two decorations plug into the step: the changed line recorder in front of the {@code processors} chain, the entity enrichment around the {@code writer}.
+ */
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnExpression("${becpg.datalist.enabled:false} or ${becpg.closure.enabled:false}")
+@EnableConfigurationProperties({ DatalistIndexingProperties.class, ClosureIndexingProperties.class })
+public class DatalistIndexingConfiguration {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(DatalistIndexingConfiguration.class);
+
+    /**
+     * Static so the post-processor is registered before the other beans are created.
+     *
+     * @param factory builds the decorating writer, resolved lazily
+     * @return the post-processor wrapping the upstream {@code writer} bean
+     */
+    @Bean
+    public static EntityWriterPostProcessor becpgEntityWriterPostProcessor(
+            ObjectProvider<EntityWriterPostProcessor.EntityEnrichingItemWriterFactory> factory) {
+        return new EntityWriterPostProcessor(factory);
+    }
+
+    /**
+     * Static so the post-processor is registered before the other beans are created.
+     *
+     * @param recorder the changed line recorder, resolved lazily
+     * @return the post-processor wrapping the upstream {@code processors} bean
+     */
+    @Bean
+    public static LineRecordingPostProcessor becpgLineRecordingPostProcessor(ObjectProvider<ChangedLineRecorder> recorder) {
+        return new LineRecordingPostProcessor(recorder);
+    }
+
+    /**
+     * @param properties the data list settings
+     * @return the nested list types, empty when the data lists are disabled
+     */
+    @Bean
+    public DatalistModel becpgDatalistModel(DatalistIndexingProperties properties) {
+        if (!properties.isEnabled()) {
+            return DatalistModel.empty();
+        }
+        DatalistModel model = new DatalistModelParser().read(properties.getFieldsFile());
+        LOGGER.info("Nested data list types: {} (read from '{}')", model.types().size(), properties.getFieldsFile());
+        return model;
+    }
+
+    /**
+     * @param becpgDatalistModel the nested list types
+     * @param prefixNamespaceConfig the upstream namespace prefix mapping
+     * @return the recorder of the lines whose change re-enriches their entity
+     */
+    @Bean
+    public ChangedLineRecorder becpgChangedLineRecorder(DatalistModel becpgDatalistModel,
+            PrefixNamespaceConfig prefixNamespaceConfig) {
+        Set<String> lineTypes = new LinkedHashSet<>(becpgDatalistModel.typeNames());
+        lineTypes.addAll(LineTypes.CLOSURE_LINE_TYPES);
+        return new ChangedLineRecorder(lineTypes, prefixNamespaceConfig::prefixUriMapper);
+    }
+
+    /**
+     * @param openSearchClient the upstream search engine client
+     * @return the search engine calls of the entity enrichment
+     */
+    @Bean
+    public EntityDocumentGateway becpgEntityDocumentGateway(OpenSearchClient openSearchClient) {
+        return new OpenSearchEntityDocumentGateway(openSearchClient);
+    }
+
+    /**
+     * @param gateway the search engine calls
+     * @param openSearchClient the upstream search engine client, to read the index identity
+     * @param becpgDatalistModel the nested list types
+     * @param closureProperties the closure settings
+     * @param properties the data list settings
+     * @return the mapping registrar of the beCPG entity fields
+     */
+    @Bean
+    public EntityMappingRegistrar becpgEntityMappingRegistrar(EntityDocumentGateway gateway, OpenSearchClient openSearchClient,
+            DatalistModel becpgDatalistModel, ClosureIndexingProperties closureProperties, DatalistIndexingProperties properties) {
+        OpenSearchAssociationIndexGateway identityGateway = new OpenSearchAssociationIndexGateway(openSearchClient);
+        return new EntityMappingRegistrar(gateway, identityGateway::readIndexIdentity,
+                new EntityMappingBuilder().build(becpgDatalistModel, closureProperties.isEnabled()),
+                new EntityMappingRegistrar.RegistrarSettings(properties.getIdentityCheckIntervalMs(), System::currentTimeMillis));
+    }
+
+    /**
+     * @param closureProperties the closure settings
+     * @return the cascade budget of a cycle
+     */
+    @Bean
+    public CascadeBudget becpgCascadeBudget(ClosureIndexingProperties closureProperties) {
+        return new CascadeBudget(closureProperties.getCascadeLimit());
+    }
+
+    /**
+     * @param jdbcTemplate the template on the repository database
+     * @param prefixNamespaceConfig the upstream namespace prefix mapping
+     * @param becpgDatalistModel the nested list types
+     * @param properties the data list settings
+     * @param elasticsearchProperties the upstream index settings
+     * @param parts the closure and search engine collaborators
+     * @return the entity enrichment
+     */
+    @Bean
+    public EntityEnrichment becpgEntityEnrichment(JdbcTemplate jdbcTemplate, PrefixNamespaceConfig prefixNamespaceConfig,
+            DatalistModel becpgDatalistModel, DatalistIndexingProperties properties,
+            ElasticsearchProperties elasticsearchProperties, SearchParts parts) {
+        NamedParameterJdbcOperations jdbc = new NamedParameterJdbcTemplate(jdbcTemplate);
+        DatalistLineReader lineReader = new DatalistLineReader(jdbc,
+                new DatalistLineQuery(properties.getStore(), properties.getQueryBatchSize()), becpgDatalistModel,
+                new NestedLineAssembler(becpgDatalistModel, properties.getMaxLinesPerEntity()));
+        EntityDocumentWriter writer = new EntityDocumentWriter(parts.gateway(), properties.getUpdateBatchSize());
+        EntityEnrichment.EnrichmentParts enrichmentParts = new EntityEnrichment.EnrichmentParts(
+                new QNameIdResolver(jdbc, prefixNamespaceConfig::prefixUriMapper), lineReader,
+                closureSupport(jdbc, properties, parts, writer), parts.registrar(), parts.gateway(), writer);
+        return new EntityEnrichment(enrichmentParts, elasticsearchProperties::getIndexName);
+    }
+
+    /**
+     * @param gateway the search engine calls
+     * @param registrar the mapping registrar
+     * @param budget the cascade budget
+     * @param closureProperties the closure settings
+     * @return the search engine collaborators of the enrichment
+     */
+    @Bean
+    public SearchParts becpgEntitySearchParts(EntityDocumentGateway gateway, EntityMappingRegistrar registrar,
+            CascadeBudget budget, ClosureIndexingProperties closureProperties) {
+        return new SearchParts(gateway, registrar, budget, closureProperties.isEnabled());
+    }
+
+    /**
+     * @param becpgEntityEnrichment the entity enrichment
+     * @param becpgChangedLineRecorder the changed line recorder
+     * @param becpgCascadeBudget the cascade budget
+     * @return the factory of the decorating writer
+     */
+    @Bean
+    public EntityWriterPostProcessor.EntityEnrichingItemWriterFactory becpgEntityEnrichingItemWriterFactory(
+            EntityEnrichment becpgEntityEnrichment, ChangedLineRecorder becpgChangedLineRecorder, CascadeBudget becpgCascadeBudget) {
+        return delegate -> new EntityEnrichingItemWriter(delegate, becpgEntityEnrichment, becpgChangedLineRecorder,
+                becpgCascadeBudget);
+    }
+
+    /**
+     * The search engine collaborators of the enrichment.
+     *
+     * @param gateway the search engine calls
+     * @param registrar the mapping registrar
+     * @param budget the cascade budget
+     * @param closuresEnabled whether the closures are written
+     */
+    public record SearchParts(EntityDocumentGateway gateway, EntityMappingRegistrar registrar, CascadeBudget budget,
+            boolean closuresEnabled) {
+    }
+
+    private static Optional<ClosureSupport> closureSupport(NamedParameterJdbcOperations jdbc,
+            DatalistIndexingProperties properties, SearchParts parts, EntityDocumentWriter writer) {
+        if (!parts.closuresEnabled()) {
+            return Optional.empty();
+        }
+        ClosureReader reader = new ClosureReader(jdbc, new ClosureQuery(properties.getStore(), properties.getQueryBatchSize()));
+        return Optional.of(new ClosureSupport(reader, new ClosureCascade(reader, parts.gateway(), writer, parts.budget())));
+    }
+}
