@@ -1,0 +1,79 @@
+/*-
+ * #%L
+ * beCPG Search Indexer :: Extensions
+ * %%
+ * Copyright (C) 2026 Alfresco Software Limited
+ * %%
+ * This file is part of the Alfresco software.
+ * If the software was purchased under a paid Alfresco license, the terms of
+ * the paid license agreement will prevail.  Otherwise, the software is
+ * provided under the following open source license terms:
+ * 
+ * Alfresco is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ * 
+ * Alfresco is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ * 
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with Alfresco. If not, see <http://www.gnu.org/licenses/>.
+ * #L%
+ */
+package fr.becpg.search.indexer.sql;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.sql.Connection;
+import java.sql.SQLException;
+
+import javax.sql.DataSource;
+
+import org.junit.jupiter.api.Test;
+
+class NodePageQueryHintTest {
+
+    private static final String BY_ID = "select   an.*,   tq.local_name as type_name from alf_node an inner join alf_store store"
+            + " where 1=1 and an.id >= ? and an.id <= ? order by an.id limit 1000 offset 0";
+    private static final String BY_DATE = "select   an.*, at.commit_time_ms as timestamp from alf_node an where an.id >= ?"
+            + " and at.commit_time_ms >= ? and at.commit_time_ms <= ? order by an.id limit 200";
+
+    @Test
+    void theNodePageByIdGetsTheHints() {
+        assertTrue(NodePageQueryHint.apply(BY_ID).startsWith("select " + NodePageQueryHint.HINT + "   an.*,"));
+    }
+
+    @Test
+    void aPageFilteredOnTheCommitTimeIsLeftAlone() {
+        assertSame(BY_DATE, NodePageQueryHint.apply(BY_DATE));
+    }
+
+    @Test
+    void otherStatementsAndHintedOnesAreLeftAlone() {
+        String other = "select id from alf_qname where local_name = ?";
+        assertSame(other, NodePageQueryHint.apply(other));
+        String hinted = NodePageQueryHint.apply(BY_ID);
+        assertEquals(hinted, NodePageQueryHint.apply(hinted));
+    }
+
+    @Test
+    void theConnectionsPrepareTheHintedStatement() throws SQLException {
+        DataSource target = mock(DataSource.class);
+        Connection connection = mock(Connection.class);
+        when(target.getConnection()).thenReturn(connection);
+        when(connection.prepareStatement(anyString())).thenReturn(null);
+
+        new HintingDataSource(target).getConnection().prepareStatement(BY_ID);
+
+        verify(connection).prepareStatement(NodePageQueryHint.apply(BY_ID));
+    }
+}
