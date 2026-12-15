@@ -30,6 +30,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.batch.infrastructure.item.ItemProcessor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -40,19 +42,21 @@ import org.springframework.context.annotation.Configuration;
 
 import org.alfresco.database.connector.model.AlfrescoNode;
 import org.alfresco.metrics.MetricsConstants;
+import org.alfresco.reindexing.config.PrefixNamespaceConfig;
 import org.alfresco.reindexing.config.ReindexingCoreProperties;
 import org.alfresco.reindexing.domain.transform.ContentTransformSupportService;
 import org.alfresco.reindexing.model.ReindexingEvent;
 
 /**
- * Wiring of the beCPG node filters placed in front of the upstream processor chain.
+ * Wiring of the beCPG node filters placed in front of the upstream processor chain: the type exclusion first, then the write deduplication.
  * <p>
- * The write deduplication is switched off with {@code becpg.indexing.dedup.enabled=false}.
+ * The write deduplication is switched off with {@code becpg.indexing.dedup.enabled=false}; the type exclusion with empty {@code becpg.indexing.excluded-types} and {@code becpg.indexing.excluded-types-file}.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(IndexingFilterProperties.class)
 public class IndexingFilterConfiguration {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(IndexingFilterConfiguration.class);
     private static final String DEDUP_PREFIX = IndexingFilterProperties.PREFIX + ".dedup";
     private static final String ENABLED = "enabled";
     private static final String TRUE = "true";
@@ -70,15 +74,42 @@ public class IndexingFilterConfiguration {
     }
 
     /**
+     * @param typeExclusionFilter the type exclusion
      * @param duplicateWriteFilter the write deduplication, absent when disabled
      * @return the node filters, in order
      */
     @Bean
-    public ProcessorChainPostProcessor.NodeFilters becpgNodeFilters(
+    public ProcessorChainPostProcessor.NodeFilters becpgNodeFilters(TypeExclusionFilter typeExclusionFilter,
             ObjectProvider<DuplicateWriteFilter> duplicateWriteFilter) {
         List<ItemProcessor<AlfrescoNode, AlfrescoNode>> filters = new ArrayList<>();
+        filters.add(typeExclusionFilter);
         duplicateWriteFilter.ifAvailable(filters::add);
         return new ProcessorChainPostProcessor.NodeFilters(filters);
+    }
+
+    /**
+     * @param properties the filter settings
+     * @return the excluded types, read once at startup
+     */
+    @Bean
+    public ExcludedTypes becpgExcludedTypes(IndexingFilterProperties properties) {
+        List<String> generated = new ExcludedTypesFileReader().read(properties.getExcludedTypesFile());
+        ExcludedTypes excludedTypes = ExcludedTypes.of(properties.getExcludedTypes(), generated,
+                properties.getIncludedTypes());
+        LOGGER.info("Node types excluded from the index: {} ({} read from '{}')", excludedTypes.size(),
+                generated.size(), properties.getExcludedTypesFile());
+        return excludedTypes;
+    }
+
+    /**
+     * @param becpgExcludedTypes the excluded types
+     * @param prefixNamespaceConfig the upstream namespace prefix mapping
+     * @return the filter dropping the nodes of an excluded type
+     */
+    @Bean
+    public TypeExclusionFilter becpgTypeExclusionFilter(ExcludedTypes becpgExcludedTypes,
+            PrefixNamespaceConfig prefixNamespaceConfig) {
+        return new TypeExclusionFilter(becpgExcludedTypes, prefixNamespaceConfig::prefixUriMapper);
     }
 
     /**

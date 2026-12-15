@@ -25,12 +25,16 @@
  */
 package fr.becpg.search.indexer.filter;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * Settings of the beCPG node filters ({@code becpg.indexing.*}).
  * <ul>
- * <li>{@code dedup.enabled}, {@code dedup.max-entries}: drop the nodes already written with the same commit time, remembering at most that many nodes.</li>
+ * <li>{@code dedup.enabled}, {@code dedup.max-entries}: drop the nodes already written with the same commit time, remembering at most that many nodes;</li>
+ * <li>{@code excluded-types}, {@code excluded-types-file}, {@code included-types}: node types never written, as prefixed QNames.</li>
  * </ul>
  */
 @ConfigurationProperties(prefix = IndexingFilterProperties.PREFIX)
@@ -41,10 +45,45 @@ public class IndexingFilterProperties {
 
     private static final int DEFAULT_MAX_ENTRIES = 200_000;
 
+    /** Roots excluded by the repository's {@code BecpgSearchTrackingComponent} (common-search-context.xml). */
+    private static final List<String> DEFAULT_EXCLUDED_TYPES = List.of("bcpg:productListItem", "pjt:projectListItem",
+            "ecm:changeOrderListItem", "bp:pubChannelList", "qa:qualityListItem");
+
+    /** Default of the repository's {@code beCPG.solr.enableIndexForTypes} (becpg-config-plm.properties). */
+    private static final List<String> DEFAULT_INCLUDED_TYPES = List.of("pjt:taskList", "pjt:deliverableList",
+            "pjt:budgetList");
+
     private final Dedup dedup = new Dedup();
+    private List<String> excludedTypes = new ArrayList<>(DEFAULT_EXCLUDED_TYPES);
+    private List<String> includedTypes = new ArrayList<>(DEFAULT_INCLUDED_TYPES);
+    private String excludedTypesFile = "";
 
     public Dedup getDedup() {
         return dedup;
+    }
+
+    public List<String> getExcludedTypes() {
+        return excludedTypes;
+    }
+
+    public void setExcludedTypes(List<String> excludedTypes) {
+        this.excludedTypes = excludedTypes;
+    }
+
+    public List<String> getIncludedTypes() {
+        return includedTypes;
+    }
+
+    public void setIncludedTypes(List<String> includedTypes) {
+        this.includedTypes = includedTypes;
+    }
+
+    public String getExcludedTypesFile() {
+        return excludedTypesFile;
+    }
+
+    public void setExcludedTypesFile(String excludedTypesFile) {
+        this.excludedTypesFile = excludedTypesFile;
     }
 
     /**
