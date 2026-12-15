@@ -112,6 +112,8 @@ services:
       # is filtered out and every beCPG property dropped. Generated from the beCPG content models.
       ALFRESCO_REINDEX_PREFIXESFILE: file:/opt/becpg/becpg-prefixes.json
       ALFRESCO_REINDEX_CONTINUOUS_SEEDFROMEARLIEST: "true"
+      # Same cadence as the Solr tracker of the test stack (2 s), for comparable index waits
+      ALFRESCO_REINDEX_CONTINUOUS_POLLINGINTERVAL: "2s"
       # 16 concurrent content updates by default: each one is a scripted update of a whole document
       ALFRESCO_CONTENT_TRANSFORM_WRITECONCURRENCY: "4"
       BECPG_ADMIN_SECRET: ${BECPG_ADMIN_SECRET:-poc-secret}
