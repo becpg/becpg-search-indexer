@@ -182,6 +182,12 @@ class AclChangeTrackingServiceTest {
     }
 
     @Test
+    void requestedCycleIsRefusedWhileStopped() {
+        assertFalse(service.requestCycle());
+        verify(watermarkStore, never()).read();
+    }
+
+    @Test
     void idleWhenThereIsNoNewWindow() {
         when(watermarkStore.read()).thenReturn(Optional.of(watermark(NOW + 20 * MINUTE)));
 

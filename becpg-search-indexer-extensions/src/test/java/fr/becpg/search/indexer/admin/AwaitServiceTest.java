@@ -198,6 +198,24 @@ class AwaitServiceTest {
     }
 
     @Test
+    void wakesTheAclTrackerWithTheCycle() throws Exception {
+        CycleTrigger trigger = mock(CycleTrigger.class);
+        AclTrackerView aclTracker = mock(AclTrackerView.class);
+        AwaitService poking = new AwaitService(settings,
+                new AwaitSources(reader, searchEngine, statusService, INDEX, aclTracker, trigger), clock);
+        when(reader.read()).thenReturn(Optional.empty());
+        try {
+            poking.await(NOW, 10_000L);
+            clock.advance(2_001L);
+            poking.tick();
+
+            verify(aclTracker, times(1)).requestCycle();
+        } finally {
+            poking.shutdown();
+        }
+    }
+
+    @Test
     void answersWellBeforeTheUpstreamPollingInterval() throws Exception {
         AtomicLong cycleStart = new AtomicLong();
         CycleTrigger trigger = () -> {

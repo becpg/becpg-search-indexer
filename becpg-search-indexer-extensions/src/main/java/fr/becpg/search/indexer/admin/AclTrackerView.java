@@ -47,6 +47,11 @@ public interface AclTrackerView {
         public Optional<AclTrackingStatus> status() {
             return Optional.empty();
         }
+
+        @Override
+        public void requestCycle() {
+            // No tracker, nothing to wake up
+        }
     };
 
     /**
@@ -59,6 +64,11 @@ public interface AclTrackerView {
      * @return the tracker status, empty when there is no tracker
      */
     Optional<AclTrackingStatus> status();
+
+    /**
+     * Asks the tracker for a cycle now rather than at its next polling, so that a pending await is answered quickly.
+     */
+    void requestCycle();
 
     /**
      * @param tracker the ACL change tracker, or {@code null} when it is disabled
@@ -78,6 +88,11 @@ public interface AclTrackerView {
             @Override
             public Optional<AclTrackingStatus> status() {
                 return Optional.of(tracker.getStatus());
+            }
+
+            @Override
+            public void requestCycle() {
+                tracker.requestCycle();
             }
         };
     }

@@ -28,6 +28,7 @@ package fr.becpg.search.indexer.acl;
 import java.time.Clock;
 import java.util.Optional;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -66,6 +67,7 @@ public class AclChangeTrackingService implements SmartLifecycle {
         return thread;
     });
     private final AtomicBoolean running = new AtomicBoolean();
+    private final AtomicBoolean cycleRequested = new AtomicBoolean();
     private final AtomicInteger consecutiveFailures = new AtomicInteger();
     private volatile Optional<AclWatermark> lastKnownWatermark = Optional.empty();
     private volatile String lastError;
@@ -145,6 +147,34 @@ public class AclChangeTrackingService implements SmartLifecycle {
      */
     public boolean isCaughtUpTo(long epochMs) {
         return AclWatermarkFactory.lastSuccessfulTo(lastKnownWatermark).orElse(0L) > epochMs;
+    }
+
+    /**
+     * Runs a cycle as soon as the tracker thread is free, without waiting for the polling interval: the await API
+     * calls it so that a permission change is indexed within seconds. Requests made while one is already queued are
+     * merged into it.
+     *
+     * @return {@code true} when a cycle was queued, {@code false} when the tracker is stopped or one is already queued
+     */
+    public boolean requestCycle() {
+        if (!running.get() || !cycleRequested.compareAndSet(false, true)) {
+            return false;
+        }
+        try {
+            scheduler.execute(this::runRequestedCycles);
+            return true;
+        } catch (RejectedExecutionException e) {
+            cycleRequested.set(false);
+            LOGGER.debug("ACL tracking thread refused the requested cycle: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    private void runRequestedCycles() {
+        cycleRequested.set(false);
+        if (running.get()) {
+            runCycles();
+        }
     }
 
     void runCycles() {
