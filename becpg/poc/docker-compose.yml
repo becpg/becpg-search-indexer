@@ -128,6 +128,11 @@ services:
       # Types Solr never indexed (BecpgSearchTrackingComponent) and their subtypes, generated from the
       # content models by ./generate-excluded-types.py; pjt:taskList, deliverableList and budgetList stay indexed
       BECPG_INDEXING_EXCLUDEDTYPESFILE: /opt/becpg/becpg-excluded-types.txt
+      # Data list lines nested on their entity and where-used, collection and specification closures
+      # (fields generated from the content models by ./generate-datalist-fields.py)
+      BECPG_DATALIST_ENABLED: "true"
+      BECPG_DATALIST_FIELDSFILE: /opt/becpg/becpg-datalist-fields.txt
+      BECPG_CLOSURE_ENABLED: "true"
       # Margin added to an awaited commit time for the clock skew between repository and indexer (same host
       # here, so 1 s is generous); /await also triggers a cycle itself once that margin has passed
       BECPG_ADMIN_AWAIT_MARGIN: "1s"
