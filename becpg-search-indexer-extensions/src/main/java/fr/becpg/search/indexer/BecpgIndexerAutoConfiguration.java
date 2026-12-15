@@ -28,12 +28,17 @@ package fr.becpg.search.indexer;
 
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.context.annotation.ComponentScan;
+import org.springframework.context.annotation.FilterType;
 
 /**
  * Entry point of the beCPG extensions: registers every bean under {@code fr.becpg.search.indexer}
  * in the batch indexing application, which only has to carry this jar on its classpath.
+ * <p>
+ * The {@code multiinstance} package is left out: it holds the parent process of the multi-instance mode,
+ * whose beans must never exist in a single-instance application nor in a child context.
  */
 @AutoConfiguration
-@ComponentScan(basePackages = "fr.becpg.search.indexer")
+@ComponentScan(basePackages = "fr.becpg.search.indexer",
+        excludeFilters = @ComponentScan.Filter(type = FilterType.REGEX, pattern = "fr\\.becpg\\.search\\.indexer\\.multiinstance\\..*"))
 public class BecpgIndexerAutoConfiguration {
 }
