@@ -6,9 +6,9 @@ services:
     image: becpg/opensearch-slim:2.19.1
     build: ./opensearch-slim
     environment:
-      OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g"
+      OPENSEARCH_JAVA_OPTS: "-Xms768m -Xmx768m"
       DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
-    mem_limit: 1600m
+    mem_limit: 1280m
   becpg-search-indexer:
     environment:
       JAVA_OPTS: "-Xms128m -Xmx384m -XX:+UseSerialGC -XX:MaxMetaspaceSize=256m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=96m -Xss512k"
