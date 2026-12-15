@@ -1,0 +1,18 @@
+# Low memory profile of the POC, for an on-premise server or a workstation: OpenSearch without plugins
+# and a 1 GB heap, an indexer with a 384 MB heap, serial GC and fewer threads.
+#   docker compose -p becpg_os -f docker-compose.yml -f docker-compose.slim.yml up -d
+services:
+  opensearch:
+    image: becpg/opensearch-slim:2.19.1
+    build: ./opensearch-slim
+    environment:
+      OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g"
+      DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
+    mem_limit: 1600m
+  becpg-search-indexer:
+    environment:
+      JAVA_OPTS: "-Xms128m -Xmx384m -XX:+UseSerialGC -XX:MaxMetaspaceSize=256m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=96m -Xss512k"
+      ALFRESCO_REINDEX_CONCURRENTPROCESSORS: "2"
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "4"
+      ALFRESCO_CONTENT_TRANSFORM_WRITECONCURRENCY: "2"
+    mem_limit: 768m
