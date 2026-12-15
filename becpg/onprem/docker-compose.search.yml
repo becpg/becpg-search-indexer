@@ -2,7 +2,7 @@
 #
 #   docker compose -f docker-compose.yml -f docker-compose.search.yml up -d
 #
-# Low memory profile measured on the POC: OpenSearch without plugins and a 768 MB heap, an indexer with a 256 MB
+# Low memory profile measured on the POC: OpenSearch without plugins and a 1 GB heap, an indexer with a 256 MB
 # heap. OpenSearch publishes no port; the indexer admin UI listens on the loopback interface of the host only.
 # The beCPG indexer image carries the MySQL driver and the beCPG files (becpg/images/indexer). No 'name:' here:
 # it would rename the project of the beCPG stack. See README.md.
@@ -27,10 +27,10 @@ services:
       script.context.update.cache_max_size: "5000"
       script.context.update.max_compilations_rate: "10000/1m"
       # Both JVMs give the freed native memory back to the system, which glibc keeps otherwise.
-      OPENSEARCH_JAVA_OPTS: "-Xms${BECPG_OPENSEARCH_HEAP:-768m} -Xmx${BECPG_OPENSEARCH_HEAP:-768m} -XX:TrimNativeHeapInterval=5000"
+      OPENSEARCH_JAVA_OPTS: "-Xms${BECPG_OPENSEARCH_HEAP:-1g} -Xmx${BECPG_OPENSEARCH_HEAP:-1g} -XX:TrimNativeHeapInterval=5000"
       MALLOC_ARENA_MAX: "2"
       DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
-    mem_limit: ${BECPG_OPENSEARCH_RAM:-1280m}
+    mem_limit: ${BECPG_OPENSEARCH_RAM:-1536m}
     security_opt:
     - no-new-privileges:true
     ulimits:

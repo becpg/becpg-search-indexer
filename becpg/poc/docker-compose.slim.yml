@@ -1,5 +1,6 @@
 # Low memory profile of the POC, for an on-premise server or a workstation: OpenSearch without plugins
-# and a 768 MB heap, an indexer with a 256 MB heap, serial GC and fewer threads.
+# and a 1 GB heap (768 MB tripped the circuit breaker 50 times during the ITs once the data lists were
+# nested), an indexer with a 256 MB heap, serial GC and fewer threads.
 #   docker compose -p becpg_os -f docker-compose.yml -f docker-compose.slim.yml up -d
 #
 # Both JVMs give the freed native memory back to the system: glibc keeps it otherwise, which held
@@ -10,10 +11,10 @@ services:
     image: becpg/opensearch-slim:2.19.1
     build: ./opensearch-slim
     environment:
-      OPENSEARCH_JAVA_OPTS: "-Xms768m -Xmx768m -XX:TrimNativeHeapInterval=5000"
+      OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g -XX:TrimNativeHeapInterval=5000"
       MALLOC_ARENA_MAX: "2"
       DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
-    mem_limit: 1280m
+    mem_limit: 1536m
   becpg-search-indexer:
     environment:
       # The upstream image runs Java 17, where the native heap trimming is still experimental

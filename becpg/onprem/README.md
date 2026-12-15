@@ -14,15 +14,15 @@ la pile beCPG le joignent. Ne jamais publier son port 9200.
 
 ## Budget mémoire
 
-Mesuré sur le POC, une instance, après réindexation complète :
+Mesuré sur le POC, une instance, pendant la campagne d'IT (datalists et fermetures indexées) :
 
 | Pile | Mémoire utilisée |
 |---|---|
-| OpenSearch + indexeur | **1,47 Gio** |
+| OpenSearch + indexeur | **1,70 Gio** |
 | Solr (pour comparaison) | 1,54 Gio |
 
-Limites posées par défaut : 1280 Mio pour OpenSearch (tas de 768 Mio), 768 Mio pour l'indexeur
-(tas de 256 Mio), soit 2 Gio à réserver. Les deux JVM rendent au système la mémoire native libérée
+Limites posées par défaut : 1536 Mio pour OpenSearch (tas de 1 Gio), 768 Mio pour l'indexeur
+(tas de 256 Mio), soit 2,3 Gio à réserver. Un tas de 768 Mio tient en mémoire (1,47 Gio) mais déclenche le disjoncteur d'OpenSearch sous charge (50 refus HTTP 429 pendant les IT, aucun avec 1 Gio). Les deux JVM rendent au système la mémoire native libérée
 (`TrimNativeHeapInterval`, `MALLOC_ARENA_MAX=2`). Pendant la bascule, Solr et OpenSearch tournent
 ensemble : prévoir les deux budgets jusqu'au retrait de Solr.
 
