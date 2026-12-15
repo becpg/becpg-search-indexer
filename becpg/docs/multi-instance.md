@@ -1,6 +1,7 @@
 # Multi-instance indexer: design
 
-Status: design, not implemented. Scope: one `becpg-search-indexer` process per cell that indexes
+Status: design; steps 1 and 2 of the plan, the per-instance admin API, the `TENANT` field and the namespace prefixes
+read from the repository are implemented (lot L1, see section 15). Scope: one `becpg-search-indexer` process per cell that indexes
 about 20 Alfresco repositories (one MySQL 8 database each) into one OpenSearch index per repository,
 with about 20 worker threads shared fairly between them.
 
@@ -467,3 +468,119 @@ Phase 1 (steps 0 to 9): about 18 days. Phase 2 (tenants): 5 to 8 days.
    transform service per cell?
 7. Does `PropertiesLauncher` with `-Dloader.main` start the jar produced by the distribution module unchanged (U2)?
 8. Real heap and start time per child (step 0).
+
+## 15. Implementation status (lot L1)
+
+### 15.1 What exists
+
+| Piece | Classes | Notes |
+|---|---|---|
+| Registry | `InstanceRegistryParser`, `InstanceEntryParser`, `OverrideWhitelist`, `InstanceDefinition`, `InstanceFingerprint`, `InstanceRegistryLoader` | YAML of section 4.1 (SnakeYAML `SafeConstructor`); `passwordFile` and `sharedSecretFile` read secrets from separate files; polled every `poll-interval`, a broken file keeps the running set and is reported once; `tenants: all` is refused until step 10 |
+| Children | `InstancePropertyOverlay`, `InstanceContextInitializer`, `SpringInstanceContextFactory`, `InstanceLifecycleManager`, `StartRetryPolicy` | overlay of section 5 plus `spring.jmx.enabled=false` and the sniffer off; the parent `OpenSearchClient` and `RestClient` are registered in every child; the child drops `LoggingApplicationListener`; starts and stops on `start-parallelism` threads, chained per id; failed starts retried 1 min doubling to 30 min |
+| Parent | `BecpgMultiInstanceIndexerApp`, `MultiInstanceConfiguration` | serves the admin API and UI, overrides the upstream liveness group (`livenessState` only) |
+| Admin API | `InstanceDirectory` (`SingleInstanceDirectory`, `MultiInstanceDirectory`), `InstanceStatusCollector`, `AdminApiController`, `AdminWebConfiguration` | see 15.3 |
+| Tenant | package `tenant` | see 15.4 |
+| Namespaces | package `namespace` | see 15.5 |
+
+Smoke-tested on a laptop with the packaged jar and an unreachable MySQL and OpenSearch: the parent starts in 2.3 s, the child
+reaches the upstream `ElasticsearchWatermarkStore` with the shared client, fails, is reported `FAILED_TO_START` with
+the root exception class, and the liveness stays UP. Not run yet against a live stack (step 0 of the plan: heap per
+child, start time).
+
+Not done (later steps): fair permits and circuit breaker (step 4), `InstanceTerminationAction` and upstream change U1
+(step 3: a watermark conflict in a child still calls `System.exit`), job repository purge (step 5), content fetch limiter
+(step 6), per-child meter registry and MDC (step 7), packaging and Helm (step 8). The startup readiness gate
+(`becpg.indexing.wait-for-mapping`, 30 min) blocks a lifecycle thread while the node index of a new instance does not
+exist: keep `start-parallelism` above the number of instances created at once, or lower that timeout per instance.
+
+### 15.2 Starting the multi-instance process
+
+```
+java -Dloader.main=fr.becpg.search.indexer.multiinstance.BecpgMultiInstanceIndexerApp \
+     -Dloader.path=/opt/drivers -cp app.jar org.springframework.boot.loader.launch.PropertiesLauncher \
+     --becpg.indexer.multi-instance.registry-file=/etc/becpg-indexer/instances.yaml
+```
+
+`PropertiesLauncher` starts the jar as built (open question 7 answered). Without that main class nothing changes: the
+image still runs `BatchIndexingApp`, single instance, configured by `spring.datasource.*` and `elasticsearch.indexName`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `becpg.indexer.multi-instance.registry-file` | `/etc/becpg-indexer/instances.yaml` | registry |
+| `becpg.indexer.multi-instance.poll-interval` | `30s` | registry polling |
+| `becpg.indexer.multi-instance.start-parallelism` | `4` | children started or stopped at once |
+| `becpg.indexer.multi-instance.default-instance` | empty | instance behind `/await`, `/poke`, `/actions`; empty = the only instance when there is exactly one |
+| `becpg.indexer.multi-instance.start-retry-initial-delay` | `1m` | first retry of a failed start |
+| `becpg.indexer.multi-instance.start-retry-max-delay` | `30m` | longest retry delay |
+| `becpg.indexer.multi-instance.stop-timeout` | `2m` | wait for the children at shutdown |
+| `becpg.indexer.multi-instance.child-application-class` | `org.alfresco.elasticsearch.batchindexing.BatchIndexingApp` | graph started per instance |
+
+Whitelisted overrides: `alfresco.reindex.batchSize`, `pageSize`, `concurrentProcessors`, `alfresco.reindex.continuous.*`
+(not `watermarkIndexName`), `alfresco.content.transform.timeout`, `writeConcurrency`, `alfresco.reindex.prefixes-file`,
+`alfresco.accepted-content-media-types-cache.base-url`, `alfresco.content-indexing.filter.*`, `becpg.indexing.*`,
+`becpg.assoc.*`, `becpg.acl-tracking.*`, `becpg.namespaces.*`, `becpg.tenant.*`. Keys are compared in relaxed-binding
+form, so `watermark-index-name` is refused too. The pool size follows `concurrentProcessors + 1` (at least 3).
+
+### 15.3 Admin API
+
+| Endpoint | Single instance | Multi-instance parent |
+|---|---|---|
+| `GET /becpg/api/v1/instances` | one entry, `RUNNING` | every registry entry with its state (`STARTING`, `RUNNING`, `FAILED_TO_START`, `STOPPING`), start error (exception class only), next retry, plus the registry health (`loadedAt`, `lastError`, `rejections`) |
+| `GET /becpg/api/v1/instances/{inst}/status` | its status | that child's status; a child that does not run gets a placeholder with its state and error |
+| `GET /becpg/api/v1/instances/{inst}/await` | as `/await` | 404 unknown, 503 not running |
+| `POST /becpg/api/v1/instances/{inst}/poke`, `/actions` | as `/poke`, `/actions` | 404 unknown, 503 not running |
+| `GET /becpg/api/v1/status` | unchanged | every instance, the ones that do not run as placeholders |
+| `GET /await`, `POST /poke`, `POST /actions` | unchanged | the default instance; 404 when none can be chosen |
+
+The single-instance id is `becpg.admin.instance-id` (default `default`). Authentication is unchanged
+(`X-Becpg-Search-Secret` or Basic): in the parent one admin secret covers every instance.
+
+Repository side (not changed by L1): `SearchIndexServiceImpl` calls `<becpg.search.indexer.url>/becpg/api/v1/await`.
+Against a multi-instance indexer it must call `/becpg/api/v1/instances/<id>/await`, for instance with a new
+`becpg.search.indexer.instance` property (blank = the current path). Until then a cell can only serve the repository of
+its `default-instance` through `/await`.
+
+### 15.4 Tenant field
+
+Every node document gets `TENANT` (keyword): the tenant domain read from its store (`@acme@SpacesStore` -> `acme`), or
+`_DEFAULT_` for the default domain. `_DEFAULT_` rather than the empty string: it is the value the Alfresco Solr indexes
+give to their `TENANT` field, and an explicit term cannot be confused with a missing field in a `term` query.
+
+- `TenantPostProcessor` wraps the upstream `writer` (chunk level: one `alf_node`/`alf_store` query per chunk, skipped
+  entirely while `select count(*) from alf_store where identifier like '@%'` is 0, checked every
+  `becpg.tenant.store-check-interval`, default `PT1H`) and the upstream `addTagsPostProcessor` (writes the field).
+  The tenant travels as a transient node property removed before the document is built, so it never reaches `PROPERTIES`.
+- `TENANT` is put in the node index mapping as `keyword` before the first write (`dynamic: false`); a refusal (field
+  already mapped with another type) is logged once.
+- Today the connector only reads `SpacesStore` stores (section 1), so every document gets `_DEFAULT_`. Documents written
+  before this change have no `TENANT` until they are rewritten: the query side must treat a missing `TENANT` as the
+  default domain, or the index must be rebuilt.
+- Keys: `becpg.tenant.enabled` (true), `becpg.tenant.store-check-interval` (`PT1H`), `becpg.tenant.query-batch-size` (1000).
+
+### 15.5 Namespace prefixes from the repository
+
+No repository change was needed: the indexer uses the two search web scripts the Solr trackers use, guarded by the
+Alfresco `SOLRAuthenticationFilter` with the same `X-Alfresco-Search-Secret` header as the content text
+(`alfresco.content.transform.sharedSecret`):
+
+- `POST <alfresco.repository.url>/service/api/solr/modelsdiff` with `{"models":[{"name","checksum"}...]}` answers the
+  new, changed and removed models;
+- `GET <alfresco.repository.url>/service/api/solr/model?modelQName={uri}name` answers the M2 XML of one model, whose
+  `<namespaces>` give the URI/prefix pairs.
+
+`NamespacePrefixRefresher` reads every model once every singleton exists (before the continuous indexing starts), merges
+the pairs onto the prefix file (`alfresco.reindex.prefixes-file`, kept as fallback) and calls
+`PrefixNamespaceConfig#setPrefixUriMap`. When the repository does not answer, a WARN says that indexing goes on with the
+prefix file, and the read is retried every `retry-interval`; afterwards only the changed models are read every
+`refresh-interval`. In multi-instance mode each child reads its own repository, so client models no longer need a
+per-instance prefix file.
+
+| Key | Default |
+|---|---|
+| `becpg.namespaces.from-repository` | `true` (needs `alfresco.repository.url`; the deprecated `alfresco.acs.url` is not used) |
+| `becpg.namespaces.refresh-interval` | `10m` |
+| `becpg.namespaces.retry-interval` | `1m` |
+| `becpg.namespaces.timeout` | `10s` per request |
+
+Not verified against a live repository (the POC stack was down): the request format comes from the Alfresco
+`AlfrescoModelsDiff`/`AlfrescoModelGet` web scripts.
