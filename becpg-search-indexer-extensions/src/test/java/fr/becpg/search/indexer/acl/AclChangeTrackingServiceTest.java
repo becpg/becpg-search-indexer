@@ -223,12 +223,12 @@ class AclChangeTrackingServiceTest {
     }
 
     @Test
-    void backoffDoublesUpToTheMaximum() {
-        properties.setPollingInterval(Duration.ofSeconds(30));
+    void backoffStartsFromTheCatchUpIntervalAndDoublesUpToTheMaximum() {
+        properties.setCatchUpPollingInterval(Duration.ofSeconds(1));
         properties.setMaxPollingInterval(Duration.ofMinutes(5));
 
-        assertEquals(60_000L, service.computeBackoff(1));
-        assertEquals(120_000L, service.computeBackoff(2));
+        assertEquals(2_000L, service.computeBackoff(1));
+        assertEquals(4_000L, service.computeBackoff(2));
         assertEquals(300_000L, service.computeBackoff(10));
         assertEquals(300_000L, service.computeBackoff(100));
     }

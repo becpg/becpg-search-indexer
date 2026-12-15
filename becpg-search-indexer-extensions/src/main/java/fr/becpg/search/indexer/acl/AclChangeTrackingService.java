@@ -259,8 +259,17 @@ public class AclChangeTrackingService implements SmartLifecycle {
         schedule(backoff);
     }
 
+    /**
+     * Delay before the next attempt after consecutive failures. It starts from the catch-up interval (1 s by default), not
+     * from the polling interval: most failures are transient (HTTP 429 of the OpenSearch circuit breaker during a burst
+     * of writes), and the await API waits for this tracker, so a 60 s pause after one refused write held the waiting
+     * callers for a minute.
+     *
+     * @param failures consecutive failures, at least 1
+     * @return the delay in milliseconds, at most the maximum polling interval
+     */
     long computeBackoff(int failures) {
-        long base = properties.getPollingInterval().toMillis();
+        long base = properties.getCatchUpPollingInterval().toMillis();
         long backoff = base * (1L << Math.min(failures, MAX_BACKOFF_SHIFT));
         return Math.min(backoff, properties.getMaxPollingInterval().toMillis());
     }
