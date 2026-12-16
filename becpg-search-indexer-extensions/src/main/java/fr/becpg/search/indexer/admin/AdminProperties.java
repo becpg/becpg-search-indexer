@@ -141,7 +141,9 @@ public class AdminProperties {
         private Duration defaultTimeout = Duration.ofSeconds(30);
         private Duration maxTimeout = Duration.ofSeconds(120);
         private Duration pollInterval = Duration.ofMillis(100);
-        private Duration margin = Duration.ofSeconds(1);
+        // Covers the clock skew between the repository (commit time) and the indexer (window end): NTP keeps it to
+        // milliseconds on one host or one cluster, and each second here adds a second to every awaited write
+        private Duration margin = Duration.ofMillis(250);
 
         public int getMaxConcurrent() {
             return maxConcurrent;

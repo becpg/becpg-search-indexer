@@ -85,7 +85,7 @@ services:
       BECPG_DATALIST_ENABLED: "true"
       BECPG_DATALIST_FIELDSFILE: /opt/becpg/becpg-datalist-fields.txt
       BECPG_CLOSURE_ENABLED: "true"
-      BECPG_ADMIN_AWAIT_MARGIN: "1s"
+      BECPG_ADMIN_AWAIT_MARGIN: "250ms"
       # Bulks of whole-document scripted updates trip the OpenSearch circuit breaker (HTTP 429) above 200.
       ALFRESCO_REINDEX_BATCHSIZE: "200"
       ALFRESCO_REINDEX_PAGESIZE: "200"

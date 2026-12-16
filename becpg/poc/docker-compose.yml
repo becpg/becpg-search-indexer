@@ -137,8 +137,8 @@ services:
       BECPG_DATALIST_FIELDSFILE: /opt/becpg/becpg-datalist-fields.txt
       BECPG_CLOSURE_ENABLED: "true"
       # Margin added to an awaited commit time for the clock skew between repository and indexer (same host
-      # here, so 1 s is generous); /await also triggers a cycle itself once that margin has passed
-      BECPG_ADMIN_AWAIT_MARGIN: "1s"
+      # here); /await also triggers a cycle itself once that margin has passed
+      BECPG_ADMIN_AWAIT_MARGIN: "250ms"
       # Bulks of 1000 scripted updates of whole documents trip the OpenSearch circuit breaker (HTTP 429) while
       # searches run: 200 per bulk
       ALFRESCO_REINDEX_BATCHSIZE: "200"
