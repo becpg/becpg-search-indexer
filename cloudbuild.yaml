@@ -1,6 +1,6 @@
-# CI of becpg-search-indexer (#35261), trigger becpg-search-indexer on every push to becpg/main.
+# CI of becpg-search-indexer (#35261), trigger becpg-search-indexer on every push to master.
 #
-# Build and unit tests, SonarQube analysis, then the two images, pushed under the moving tag becpg-main
+# Build and unit tests, SonarQube analysis, then the two images, pushed under the moving tag master
 # and scanned. The integration tests (*IT, Testcontainers and Docker Compose) need a Docker daemon of
 # their own: they run before a release on bench-host, not here (-DskipITs).
 #
@@ -78,7 +78,7 @@ steps:
 substitutions:
   _REGISTRY_PROJECT_ID: becpg-314807
   _DOCKER_REPO: europe-docker.pkg.dev/${_REGISTRY_PROJECT_ID}/becpg-docker
-  _CI_TAG: becpg-main
+  _CI_TAG: master
 availableSecrets:
   secretManager:
   - versionName: projects/${_REGISTRY_PROJECT_ID}/secrets/becpg-sonar-login/versions/latest

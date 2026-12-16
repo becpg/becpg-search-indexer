@@ -1,5 +1,5 @@
 #!/bin/bash
-# Release of becpg-search-indexer (#35261), run from becpg/main once the release review is GO.
+# Release of becpg-search-indexer (#35261), run from master once the release review is GO.
 #
 # The Maven version stays the upstream Alfresco one (5.11.0-A.x-SNAPSHOT): renumbering every module would
 # conflict at each upstream merge. The beCPG release number lives in _VERSION of cloudbuild.delivery.yaml:
@@ -19,7 +19,7 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-BRANCH=becpg/main
+BRANCH=master
 REMOTE=origin
 DELIVERY=cloudbuild.delivery.yaml
 
