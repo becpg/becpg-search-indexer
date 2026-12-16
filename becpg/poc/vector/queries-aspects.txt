@@ -1,0 +1,12 @@
+# Queries of the end-to-end test that target one embedding aspect (MODES="semantic semantic:sensory ..." ./e2e.py)
+# Sensory: the words of the organoleptic values are rarely in the names
+produit à la texture moelleuse
+dessert sucré et gourmand
+quelque chose de croustillant
+couleur dorée
+crispy and golden
+# Composition: what an entity is made of
+recette à base de sarrasin
+produit contenant du lait
+# Claims
+convient aux végétaliens

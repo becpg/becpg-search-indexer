@@ -25,6 +25,10 @@ def embed(texts):
 
 
 class Handler(BaseHTTPRequestHandler):
+    # Keep-alive like becpg-ai: the repository HTTP client reuses its pooled connections, which an HTTP/1.0 server
+    # closes after each answer ("failed to respond" on every other call)
+    protocol_version = "HTTP/1.1"
+
     def do_POST(self):
         if self.path != "/internal/ai/embed":
             return self.reply(404, {"error": "not found"})
