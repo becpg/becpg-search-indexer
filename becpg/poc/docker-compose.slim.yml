@@ -9,7 +9,7 @@
 services:
   opensearch:
     image: becpg/opensearch-slim:2.19.1
-    build: ./opensearch-slim
+    build: ../images/opensearch-slim
     environment:
       OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g -XX:TrimNativeHeapInterval=5000"
       MALLOC_ARENA_MAX: "2"

@@ -55,6 +55,9 @@ steps:
         becpg/ci/build-images.sh ${_DOCKER_REPO} ${_VERSION} ${_OPENSEARCH_TAG}
         docker tag ${_DOCKER_REPO}/becpg-search-indexer:${_VERSION} ${_DOCKER_REPO}/becpg-search-indexer:latest
         docker tag ${_DOCKER_REPO}/becpg-opensearch:${_OPENSEARCH_TAG} ${_DOCKER_REPO}/becpg-opensearch:latest
+        # The on-premise stacks read becpg-opensearch-slim:<OpenSearch version> (becpg/onprem, becpg-srv-plm)
+        docker tag ${_DOCKER_REPO}/becpg-opensearch-slim:${_OPENSEARCH_TAG} ${_DOCKER_REPO}/becpg-opensearch-slim:${_OPENSEARCH_VERSION}
+        docker tag ${_DOCKER_REPO}/becpg-opensearch-slim:${_OPENSEARCH_TAG} ${_DOCKER_REPO}/becpg-opensearch-slim:latest
   - id: push-images
     name: gcr.io/cloud-builders/docker
     entrypoint: bash
@@ -66,6 +69,9 @@ steps:
         docker push ${_DOCKER_REPO}/becpg-search-indexer:latest
         docker push ${_DOCKER_REPO}/becpg-opensearch:${_OPENSEARCH_TAG}
         docker push ${_DOCKER_REPO}/becpg-opensearch:latest
+        docker push ${_DOCKER_REPO}/becpg-opensearch-slim:${_OPENSEARCH_TAG}
+        docker push ${_DOCKER_REPO}/becpg-opensearch-slim:${_OPENSEARCH_VERSION}
+        docker push ${_DOCKER_REPO}/becpg-opensearch-slim:latest
   - id: scan-images
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
     entrypoint: bash
@@ -75,6 +81,7 @@ steps:
         set -euo pipefail
         becpg/ci/scan-image.sh ${_DOCKER_REPO}/becpg-search-indexer:${_VERSION} "${_SCAN_FAIL_ON}"
         becpg/ci/scan-image.sh ${_DOCKER_REPO}/becpg-opensearch:${_OPENSEARCH_TAG} "${_SCAN_FAIL_ON}"
+        becpg/ci/scan-image.sh ${_DOCKER_REPO}/becpg-opensearch-slim:${_OPENSEARCH_TAG} "${_SCAN_FAIL_ON}"
 substitutions:
   _REGISTRY_PROJECT_ID: becpg-314807
   _DOCKER_REPO: europe-docker.pkg.dev/${_REGISTRY_PROJECT_ID}/becpg-docker
@@ -95,3 +102,6 @@ images:
   - '${_DOCKER_REPO}/becpg-search-indexer:latest'
   - '${_DOCKER_REPO}/becpg-opensearch:${_OPENSEARCH_TAG}'
   - '${_DOCKER_REPO}/becpg-opensearch:latest'
+  - '${_DOCKER_REPO}/becpg-opensearch-slim:${_OPENSEARCH_TAG}'
+  - '${_DOCKER_REPO}/becpg-opensearch-slim:${_OPENSEARCH_VERSION}'
+  - '${_DOCKER_REPO}/becpg-opensearch-slim:latest'

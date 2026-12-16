@@ -9,4 +9,9 @@ if [[ -z "${version}" ]]; then
   echo "No 'FROM opensearchproject/opensearch:<version>' line in becpg/images/opensearch/Dockerfile" >&2
   exit 1
 fi
+slim=$(sed -n 's#^FROM opensearchproject/opensearch:\([0-9][0-9.]*\)$#\1#p' becpg/images/opensearch-slim/Dockerfile)
+if [[ "${slim}" != "${version}" ]]; then
+  echo "becpg/images/opensearch-slim/Dockerfile is on OpenSearch '${slim}', becpg/images/opensearch/Dockerfile on '${version}': align them" >&2
+  exit 1
+fi
 echo "${version}"

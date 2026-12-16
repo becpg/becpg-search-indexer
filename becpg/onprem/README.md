@@ -6,7 +6,7 @@ OpenSearch à faible mémoire et l'indexeur beCPG en mode mono-instance. Il se p
 
 | Service | Rôle | Exposition |
 |---|---|---|
-| `becpg-opensearch` | index de recherche, sans plugin (image `becpg-opensearch-slim`, dérivée de `../poc/opensearch-slim`) | aucun port publié, réseau `internal` seulement |
+| `becpg-opensearch` | index de recherche, sans plugin (image `becpg-opensearch-slim`, construite depuis `../images/opensearch-slim`) | aucun port publié, réseau `internal` seulement |
 | `becpg-search-indexer` | lit la base beCPG et écrit l'index | interface d'administration sur `127.0.0.1:8095` seulement |
 
 OpenSearch n'a ni plugin de sécurité ni port publié : seuls les conteneurs du réseau `internal` de
@@ -150,8 +150,9 @@ dcs exec becpg-opensearch curl -sf "http://localhost:9200/_cat/indices?v"
 
 ## Points ouverts
 
-- Les images `becpg-opensearch-slim` (`../poc/opensearch-slim`) et `becpg-search-indexer`
-  (`../images/indexer`) restent à publier dans le registre beCPG ; d'ici là,
-  `BECPG_OPENSEARCH_IMAGE` et `BECPG_SEARCH_INDEXER_IMAGE` désignent une image construite
-  localement.
+- Les images `becpg-opensearch-slim` (`../images/opensearch-slim`) et `becpg-search-indexer`
+  (`../images/indexer`) sont publiées par les builds du dépôt (`cloudbuild.yaml` sous le tag `master`,
+  `cloudbuild.delivery.yaml` sur tag de release, `becpg-opensearch-slim` aussi sous la version d'OpenSearch,
+  par exemple `2.19.1`). Avant la première livraison, `BECPG_OPENSEARCH_IMAGE` et `BECPG_SEARCH_INDEXER_IMAGE`
+  désignent une image construite localement.
 - Le contrôle de santé de l'indexeur suppose `curl` dans l'image de base Alfresco.

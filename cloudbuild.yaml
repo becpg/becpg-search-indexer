@@ -64,6 +64,7 @@ steps:
         set -euo pipefail
         docker push ${_DOCKER_REPO}/becpg-search-indexer:${_CI_TAG}
         docker push ${_DOCKER_REPO}/becpg-opensearch:${_CI_TAG}
+        docker push ${_DOCKER_REPO}/becpg-opensearch-slim:${_CI_TAG}
   # Reports only: a vulnerability of a base image must not stop the CI. The delivery build blocks on
   # _SCAN_FAIL_ON instead.
   - id: scan-images
@@ -75,6 +76,7 @@ steps:
         set -euo pipefail
         becpg/ci/scan-image.sh ${_DOCKER_REPO}/becpg-search-indexer:${_CI_TAG}
         becpg/ci/scan-image.sh ${_DOCKER_REPO}/becpg-opensearch:${_CI_TAG}
+        becpg/ci/scan-image.sh ${_DOCKER_REPO}/becpg-opensearch-slim:${_CI_TAG}
 substitutions:
   _REGISTRY_PROJECT_ID: becpg-314807
   _DOCKER_REPO: europe-docker.pkg.dev/${_REGISTRY_PROJECT_ID}/becpg-docker
@@ -92,3 +94,4 @@ options:
 images:
   - '${_DOCKER_REPO}/becpg-search-indexer:${_CI_TAG}'
   - '${_DOCKER_REPO}/becpg-opensearch:${_CI_TAG}'
+  - '${_DOCKER_REPO}/becpg-opensearch-slim:${_CI_TAG}'

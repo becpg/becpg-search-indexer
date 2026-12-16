@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the two beCPG images of the indexer (#35261), used by cloudbuild.yaml and cloudbuild.delivery.yaml.
+# Builds the three beCPG images of the indexer (#35261), used by cloudbuild.yaml and cloudbuild.delivery.yaml.
 #
 #   becpg/ci/build-images.sh <registry> <indexer tag> <opensearch tag>
 #
@@ -7,7 +7,9 @@
 # image (Dockerfile, application jar, licenses) under target/classes/docker/batch-indexing.
 #
 #   <registry>/becpg-search-indexer:<indexer tag>     becpg/images/indexer/Dockerfile on top of the distribution
-#   <registry>/becpg-opensearch:<opensearch tag>      becpg/images/opensearch/Dockerfile
+#   <registry>/becpg-opensearch:<opensearch tag>      becpg/images/opensearch/Dockerfile (SaaS cells: security,
+#                                                     Index Management, repository-gcs)
+#   <registry>/becpg-opensearch-slim:<opensearch tag> becpg/images/opensearch-slim/Dockerfile (on-premise: no plugin)
 #
 # The distribution image itself is only an intermediate layer: it is tagged locally and never pushed.
 set -euo pipefail
@@ -38,3 +40,6 @@ docker build \
 docker build --pull \
   -t "${REGISTRY}/becpg-opensearch:${OPENSEARCH_TAG}" \
   becpg/images/opensearch
+docker build --pull \
+  -t "${REGISTRY}/becpg-opensearch-slim:${OPENSEARCH_TAG}" \
+  becpg/images/opensearch-slim
