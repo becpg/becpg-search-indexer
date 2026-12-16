@@ -1,0 +1,20 @@
+# Single-node variant of opensearch.yml, start of the 1 to 3 nodes test (scale-test.sh).
+cluster.name: becpg-search
+network.host: 0.0.0.0
+node.store.allow_mmap: false
+action.destructive_requires_name: true
+plugins.security.ssl.transport.pemcert_filepath: certs/node.crt
+plugins.security.ssl.transport.pemkey_filepath: certs/node.key
+plugins.security.ssl.transport.pemtrustedcas_filepath: certs/ca.crt
+plugins.security.ssl.transport.enforce_hostname_verification: false
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.http.pemcert_filepath: certs/node.crt
+plugins.security.ssl.http.pemkey_filepath: certs/node.key
+plugins.security.ssl.http.pemtrustedcas_filepath: certs/ca.crt
+plugins.security.allow_default_init_securityindex: true
+plugins.security.nodes_dn:
+  - CN=becpg-opensearch,O=beCPG
+plugins.security.restapi.roles_enabled:
+  - all_access
+plugins.security.system_indices.enabled: true
+discovery.type: single-node

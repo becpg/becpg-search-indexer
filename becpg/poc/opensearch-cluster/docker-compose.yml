@@ -1,0 +1,75 @@
+# Three-node OpenSearch with transport and HTTP TLS from one cell CA (#35261): the bench of the multi-node and HTTPS
+# settings of the becpg-saas OPENSEARCH_CELL template. Its own project and network: it never touches the other stacks.
+#
+#   export BENCH_ADMIN_PASSWORD=...; ./make-certs.sh && docker compose -p becpg_osha up -d && ./validate.sh
+#   docker compose -p becpg_osha down -v
+x-node: &node
+  image: ${OPENSEARCH_IMAGE:-opensearchproject/opensearch:2.19.1}
+  environment: &node-env
+    OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    DISABLE_INSTALL_DEMO_CONFIG: "true"
+    DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
+    OPENSEARCH_INITIAL_ADMIN_PASSWORD: ${BENCH_ADMIN_PASSWORD:?export BENCH_ADMIN_PASSWORD}
+  mem_limit: 1g
+  volumes:
+  - ./${OPENSEARCH_CONFIG:-opensearch.yml}:/usr/share/opensearch/config/opensearch.yml:ro
+  - ./certs/node.crt:/usr/share/opensearch/config/certs/node.crt:ro
+  - ./certs/node.key:/usr/share/opensearch/config/certs/node.key:ro
+  - ./certs/ca.crt:/usr/share/opensearch/config/certs/ca.crt:ro
+  - ./internal_users.yml:/usr/share/opensearch/config/opensearch-security/internal_users.yml:ro
+  - ./roles_mapping.yml:/usr/share/opensearch/config/opensearch-security/roles_mapping.yml:ro
+  networks: [bench]
+
+services:
+  becpg-opensearch-0:
+    <<: *node
+    hostname: becpg-opensearch-0
+    environment:
+      <<: *node-env
+      node.name: becpg-opensearch-0
+    ports:
+    - "127.0.0.1:19200:9200"
+    volumes:
+    - ./${OPENSEARCH_CONFIG:-opensearch.yml}:/usr/share/opensearch/config/opensearch.yml:ro
+    - ./certs/node.crt:/usr/share/opensearch/config/certs/node.crt:ro
+    - ./certs/node.key:/usr/share/opensearch/config/certs/node.key:ro
+    - ./certs/ca.crt:/usr/share/opensearch/config/certs/ca.crt:ro
+    - ./internal_users.yml:/usr/share/opensearch/config/opensearch-security/internal_users.yml:ro
+    - ./roles_mapping.yml:/usr/share/opensearch/config/opensearch-security/roles_mapping.yml:ro
+    - data0:/usr/share/opensearch/data
+  becpg-opensearch-1:
+    <<: *node
+    hostname: becpg-opensearch-1
+    environment:
+      <<: *node-env
+      node.name: becpg-opensearch-1
+    volumes:
+    - ./${OPENSEARCH_CONFIG:-opensearch.yml}:/usr/share/opensearch/config/opensearch.yml:ro
+    - ./certs/node.crt:/usr/share/opensearch/config/certs/node.crt:ro
+    - ./certs/node.key:/usr/share/opensearch/config/certs/node.key:ro
+    - ./certs/ca.crt:/usr/share/opensearch/config/certs/ca.crt:ro
+    - ./internal_users.yml:/usr/share/opensearch/config/opensearch-security/internal_users.yml:ro
+    - ./roles_mapping.yml:/usr/share/opensearch/config/opensearch-security/roles_mapping.yml:ro
+    - data1:/usr/share/opensearch/data
+  becpg-opensearch-2:
+    <<: *node
+    hostname: becpg-opensearch-2
+    environment:
+      <<: *node-env
+      node.name: becpg-opensearch-2
+    volumes:
+    - ./${OPENSEARCH_CONFIG:-opensearch.yml}:/usr/share/opensearch/config/opensearch.yml:ro
+    - ./certs/node.crt:/usr/share/opensearch/config/certs/node.crt:ro
+    - ./certs/node.key:/usr/share/opensearch/config/certs/node.key:ro
+    - ./certs/ca.crt:/usr/share/opensearch/config/certs/ca.crt:ro
+    - ./internal_users.yml:/usr/share/opensearch/config/opensearch-security/internal_users.yml:ro
+    - ./roles_mapping.yml:/usr/share/opensearch/config/opensearch-security/roles_mapping.yml:ro
+    - data2:/usr/share/opensearch/data
+
+volumes:
+  data0:
+  data1:
+  data2:
+
+networks:
+  bench:
