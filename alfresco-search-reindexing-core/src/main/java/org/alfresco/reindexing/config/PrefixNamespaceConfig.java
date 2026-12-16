@@ -28,6 +28,7 @@ package org.alfresco.reindexing.config;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import jakarta.annotation.PostConstruct;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -44,6 +45,9 @@ import org.alfresco.reindexing.domain.namespace.response.PrefixUriMapping;
 public class PrefixNamespaceConfig
 {
     private Map<String, String> prefixUriMap;
+
+    /** beCPG: asked for the prefix of a namespace the map does not know, before the item is dropped; none by default. */
+    private UnaryOperator<String> unknownNamespaceResolver;
 
     private static final String BUNDLED_PREFIXES_FILE = "classpath:reindex.prefixes-file.json";
 
@@ -82,8 +86,26 @@ public class PrefixNamespaceConfig
         }
     }
 
+    /**
+     * beCPG: sets what is asked for the prefix of a namespace the map does not know (a client model deployed since the
+     * last read of the repository models), before its items are dropped.
+     *
+     * @param unknownNamespaceResolver gives the prefix of a namespace URI, or {@code null} when it stays unknown
+     */
+    public void setUnknownNamespaceResolver(UnaryOperator<String> unknownNamespaceResolver)
+    {
+        this.unknownNamespaceResolver = unknownNamespaceResolver;
+    }
+
     public PrefixUriMapper prefixUriMapper()
     {
-        return (a) -> prefixUriMap.get(a);
+        return uri -> {
+            String prefix = prefixUriMap.get(uri);
+            if (prefix == null && unknownNamespaceResolver != null && uri != null)
+            {
+                prefix = unknownNamespaceResolver.apply(uri);
+            }
+            return prefix;
+        };
     }
 }

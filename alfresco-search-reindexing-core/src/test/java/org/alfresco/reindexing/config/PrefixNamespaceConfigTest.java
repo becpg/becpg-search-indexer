@@ -85,4 +85,18 @@ class PrefixNamespaceConfigTest
         assertThat(mapper.getUriMapping("u2")).isEqualTo("p2");
         assertThat(mapper.getUriMapping("u1")).isNull();
     }
+
+    @Test
+    void anUnknownNamespaceIsAskedToTheResolverBeforeBeingDropped()
+    {
+        PrefixNamespaceConfig config = new PrefixNamespaceConfig();
+        config.setPrefixUriMap(Map.of("u1", "p1"));
+        config.setUnknownNamespaceResolver(uri -> "http://client/model".equals(uri) ? "cli" : null);
+
+        PrefixUriMapper mapper = config.prefixUriMapper();
+
+        assertThat(mapper.getUriMapping("http://client/model")).isEqualTo("cli");
+        assertThat(mapper.getUriMapping("http://unknown")).isNull();
+        assertThat(mapper.getUriMapping("u1")).isEqualTo("p1");
+    }
 }

@@ -52,7 +52,7 @@ public class NamespacePrefixConfiguration {
      * @param prefixNamespaceConfig the upstream prefix map, replaced by the merged one
      * @param properties the refresh settings
      * @param environment gives the repository URL, the shared secret and the prefix file
-     * @return the refresher
+     * @return the refresher, also asked for the namespaces the prefix map does not know yet
      */
     @Bean
     public NamespacePrefixRefresher becpgNamespacePrefixRefresher(PrefixNamespaceConfig prefixNamespaceConfig,
@@ -63,7 +63,9 @@ public class NamespacePrefixConfiguration {
                 environment.getProperty(SHARED_SECRET, ""), properties.getTimeout());
         NamespacePrefixRefresher.RefreshSchedule schedule = new NamespacePrefixRefresher.RefreshSchedule(repositoryUrl,
                 properties.getRefreshInterval(), properties.getRetryInterval());
-        return new NamespacePrefixRefresher(new RepositoryNamespaceCatalog(client),
+        NamespacePrefixRefresher refresher = new NamespacePrefixRefresher(new RepositoryNamespaceCatalog(client),
                 PrefixFileReader.read(environment.getProperty(PREFIXES_FILE)), prefixNamespaceConfig::setPrefixUriMap, schedule);
+        prefixNamespaceConfig.setUnknownNamespaceResolver(refresher::resolveUnknown);
+        return refresher;
     }
 }

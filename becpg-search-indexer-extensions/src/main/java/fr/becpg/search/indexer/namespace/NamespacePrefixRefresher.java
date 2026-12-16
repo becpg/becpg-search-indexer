@@ -29,10 +29,12 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,12 +44,17 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
 /**
  * Replaces the static namespace prefix map of the upstream indexer with the namespaces of the content models of the repository, so that a client model deployed on one instance is indexed without editing a file.
  * <p>
- * The first read runs once every singleton exists and before the continuous indexing starts. When the repository does not answer (not started yet, wrong secret), the indexer keeps the prefix file with a WARN and tries again every {@code retryInterval}; once read, the models are refreshed every {@code refreshInterval} (only the changed models are read again). The repository namespaces are merged onto the prefix file, so a namespace only the file knows is never lost.
+ * The first read runs once every singleton exists and before the continuous indexing starts. A namespace met in a node
+ * and not known yet (a client model deployed since the last read) makes the models be read again at once
+ * ({@link #resolveUnknown(String)}), so its properties are not dropped while waiting for the next refresh. When the repository does not answer (not started yet, wrong secret), the indexer keeps the prefix file with a WARN and tries again every {@code retryInterval}; once read, the models are refreshed every {@code refreshInterval} (only the changed models are read again). The repository namespaces are merged onto the prefix file, so a namespace only the file knows is never lost.
  */
 public class NamespacePrefixRefresher implements SmartInitializingSingleton, DisposableBean {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(NamespacePrefixRefresher.class);
     private static final String THREAD_NAME = "becpg-namespace-refresh";
+
+    /** How long a namespace still unknown after a read of the models is not asked for again. */
+    static final Duration UNKNOWN_NAMESPACE_RETRY = Duration.ofSeconds(60);
 
     private final RepositoryNamespaceCatalog catalog;
     private final Map<String, String> filePrefixes;
@@ -59,6 +66,9 @@ public class NamespacePrefixRefresher implements SmartInitializingSingleton, Dis
         thread.setDaemon(true);
         return thread;
     });
+    private final Map<String, Long> unknownUntil = new ConcurrentHashMap<>();
+    private final LongSupplier clock;
+
     private boolean loaded;
     private String lastFailure;
 
@@ -70,6 +80,12 @@ public class NamespacePrefixRefresher implements SmartInitializingSingleton, Dis
      */
     public NamespacePrefixRefresher(RepositoryNamespaceCatalog catalog, Map<String, String> filePrefixes,
             Consumer<Map<String, String>> target, RefreshSchedule schedule) {
+        this(catalog, filePrefixes, target, schedule, System::currentTimeMillis);
+    }
+
+    NamespacePrefixRefresher(RepositoryNamespaceCatalog catalog, Map<String, String> filePrefixes, Consumer<Map<String, String>> target,
+            RefreshSchedule schedule, LongSupplier clock) {
+        this.clock = clock;
         this.catalog = catalog;
         this.filePrefixes = Map.copyOf(filePrefixes);
         this.target = target;
@@ -105,6 +121,30 @@ public class NamespacePrefixRefresher implements SmartInitializingSingleton, Dis
             reportFailure(e);
             return false;
         }
+    }
+
+    /**
+     * Gives the prefix of a namespace the published map does not know, after reading the repository models again. A
+     * namespace still unknown is not asked for again before {@link #UNKNOWN_NAMESPACE_RETRY}, so that a namespace no model
+     * declares does not make every node read the models.
+     *
+     * @param uri the namespace URI
+     * @return its prefix, or {@code null} when no model declares it
+     */
+    String resolveUnknown(String uri) {
+        long now = clock.getAsLong();
+        Long retryAt = unknownUntil.get(uri);
+        if ((retryAt != null) && (now < retryAt)) {
+            return null;
+        }
+        String prefix = refreshNow() ? catalog.prefixesByUri().get(uri) : null;
+        if (prefix == null) {
+            unknownUntil.put(uri, now + UNKNOWN_NAMESPACE_RETRY.toMillis());
+        } else {
+            unknownUntil.remove(uri);
+            LOGGER.info("Namespace {} read from the repository models on first use, prefix {}", uri, prefix);
+        }
+        return prefix;
     }
 
     /**

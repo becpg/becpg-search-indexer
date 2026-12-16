@@ -27,6 +27,8 @@ package fr.becpg.search.indexer.namespace;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -93,5 +95,32 @@ class NamespacePrefixRefresherTest {
         refresher.afterSingletonsInstantiated();
 
         assertThat(published).hasSize(1);
+    }
+
+    @Test
+    void readsTheModelsAgainForANamespaceMetBeforeTheNextRefresh() throws IOException {
+        when(catalog.refresh()).thenReturn(true);
+        when(catalog.prefixesByUri()).thenReturn(Map.of("http://client/model", "cli"));
+
+        assertThat(refresher.resolveUnknown("http://client/model")).isEqualTo("cli");
+        assertThat(published).singleElement().satisfies(map -> assertThat(map).containsEntry("http://client/model", "cli"));
+    }
+
+    @Test
+    void doesNotAskAgainForANamespaceNoModelDeclares() throws IOException {
+        long[] now = { 0 };
+        NamespacePrefixRefresher timed = new NamespacePrefixRefresher(catalog, FILE, published::add,
+                new NamespacePrefixRefresher.RefreshSchedule("http://repo", Duration.ofMinutes(10), Duration.ofMinutes(1)), () -> now[0]);
+        when(catalog.refresh()).thenReturn(false);
+        when(catalog.prefixesByUri()).thenReturn(Map.of());
+
+        assertThat(timed.resolveUnknown("http://nowhere")).isNull();
+        assertThat(timed.resolveUnknown("http://nowhere")).isNull();
+        verify(catalog, times(1)).refresh();
+
+        now[0] = NamespacePrefixRefresher.UNKNOWN_NAMESPACE_RETRY.toMillis();
+        timed.resolveUnknown("http://nowhere");
+        verify(catalog, times(2)).refresh();
+        timed.destroy();
     }
 }
