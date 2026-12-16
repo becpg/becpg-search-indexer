@@ -38,6 +38,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 
 import org.alfresco.indexing.shared.ElasticsearchProperties;
 
@@ -59,6 +60,8 @@ import fr.becpg.search.indexer.closure.OpenSearchEntityDocumentGateway;
 public class EmbeddingConfiguration {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EmbeddingConfiguration.class);
+    private static final String REPOSITORY_URL = "alfresco.repository.url";
+    private static final String SHARED_SECRET = "alfresco.content.transform.sharedSecret";
 
     /**
      * Static so the post-processor is registered before the other beans are created.
@@ -95,10 +98,12 @@ public class EmbeddingConfiguration {
     /**
      * @param openSearchClient the upstream search engine client
      * @param properties the embedding settings
+     * @param environment gives the repository URL and the search shared secret
      * @return the processor of one batch
      */
     @Bean
-    public EmbeddingProcessor becpgEmbeddingProcessor(OpenSearchClient openSearchClient, EmbeddingProperties properties) {
+    public EmbeddingProcessor becpgEmbeddingProcessor(OpenSearchClient openSearchClient, EmbeddingProperties properties,
+            Environment environment) {
         EntityDocumentGateway gateway = new OpenSearchEntityDocumentGateway(openSearchClient);
         OpenSearchAssociationIndexGateway identityGateway = new OpenSearchAssociationIndexGateway(openSearchClient);
         EntityMappingRegistrar registrar = new EntityMappingRegistrar(gateway, identityGateway::readIndexIdentity,
@@ -111,7 +116,21 @@ public class EmbeddingConfiguration {
         LOGGER.info("Entity vectors: {} dimensions from {}, types {}, label sources {}", properties.getDimension(),
                 properties.getAiUrl(), properties.getEntityTypes(), properties.getLabelSources());
         return new EmbeddingProcessor(new EmbeddingProcessor.Parts(gateway, registrar, client, textBuilder, properties.getDimension(),
-                enricher));
+                enricher, textSource(properties, environment)));
+    }
+
+    private static EntityTextSource textSource(EmbeddingProperties properties, Environment environment) {
+        String repositoryUrl = environment.getProperty(REPOSITORY_URL, "");
+        if (!EmbeddingProperties.TEXT_SOURCE_REPOSITORY.equalsIgnoreCase(properties.getTextSource())) {
+            return null;
+        }
+        if (repositoryUrl.isBlank()) {
+            LOGGER.warn("becpg.embedding.text-source=repository without alfresco.repository.url: the texts are read from the index");
+            return null;
+        }
+        LOGGER.info("Entity vectors: texts per aspect from {}", repositoryUrl);
+        return new RepositoryTextSource(HttpClient.newHttpClient(), repositoryUrl, environment.getProperty(SHARED_SECRET, ""),
+                Duration.ofMillis(properties.getRequestTimeoutMs()), properties.getMaxTextLength());
     }
 
     /**

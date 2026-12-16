@@ -40,6 +40,12 @@ public class EmbeddingProperties {
     /** Property prefix of the embedding settings. */
     public static final String PREFIX = "becpg.embedding";
 
+    /** Texts per aspect built by the repository from its AI channel. */
+    public static final String TEXT_SOURCE_REPOSITORY = "repository";
+
+    /** Texts read from the index fields ({@code text-fields}, {@code label-sources}), one vector per entity. */
+    public static final String TEXT_SOURCE_INDEX = "index";
+
     private static final int DEFAULT_DIMENSION = 768;
     private static final int DEFAULT_BATCH_SIZE = 32;
     private static final int DEFAULT_QUEUE_CAPACITY = 20_000;
@@ -76,6 +82,7 @@ public class EmbeddingProperties {
     private String labelDescriptionField = "cm:description";
     private int labelMaxValues = DEFAULT_LABEL_MAX_VALUES;
     private int labelMaxDescriptionLength = DEFAULT_LABEL_MAX_DESCRIPTION_LENGTH;
+    private String textSource = TEXT_SOURCE_REPOSITORY;
     private int batchSize = DEFAULT_BATCH_SIZE;
     private int queueCapacity = DEFAULT_QUEUE_CAPACITY;
     private long offerTimeoutMs = DEFAULT_OFFER_TIMEOUT_MS;
@@ -439,5 +446,20 @@ public class EmbeddingProperties {
      */
     public void setIdentityCheckIntervalMs(long identityCheckIntervalMs) {
         this.identityCheckIntervalMs = identityCheckIntervalMs;
+    }
+
+    /**
+     * @return where the texts come from: {@code repository} (one text per aspect of the AI channel, the default; needs
+     *         {@code alfresco.repository.url}) or {@code index} (the text fields and labels of the indexed document)
+     */
+    public String getTextSource() {
+        return textSource;
+    }
+
+    /**
+     * @param textSource where the texts come from
+     */
+    public void setTextSource(String textSource) {
+        this.textSource = textSource;
     }
 }

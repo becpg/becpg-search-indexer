@@ -51,9 +51,12 @@ import fr.becpg.search.indexer.closure.EntityMappingRegistrar;
 public class EmbeddingProcessor {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EmbeddingProcessor.class);
+    private static final List<String> STATE_FIELDS = List.of(EmbeddingMappingBuilder.HASH_FIELD, EmbeddingMappingBuilder.MODEL_FIELD);
+    /** Most texts per becpg-ai request ({@code ai.internal.embed.max-batch-size}). */
+    static final int MAX_TEXTS_PER_REQUEST = 64;
 
     private final Parts parts;
-    private final List<String> readFields;
+    private final EntityTextSource textSource;
     private String lastModel;
 
     /**
@@ -61,10 +64,8 @@ public class EmbeddingProcessor {
      */
     public EmbeddingProcessor(Parts parts) {
         this.parts = parts;
-        List<String> fields = new ArrayList<>(parts.textBuilder().indexFields());
-        fields.add(EmbeddingMappingBuilder.HASH_FIELD);
-        fields.add(EmbeddingMappingBuilder.MODEL_FIELD);
-        this.readFields = List.copyOf(fields);
+        this.textSource = parts.textSource() != null ? parts.textSource()
+                : new IndexTextSource(parts.gateway(), parts.textBuilder(), parts.enricher());
     }
 
     /**
@@ -73,15 +74,16 @@ public class EmbeddingProcessor {
      * @param gateway the search engine calls
      * @param registrar maps the vector fields once per concrete index
      * @param client the becpg-ai client
-     * @param textBuilder builds the text of an entity
+     * @param textBuilder builds the text of an entity from the index fields
      * @param dimension the dimension of the mapped vector field
      * @param enricher adds the labels of the associations and data lists, {@code null} for the text fields only
+     * @param textSource gives the texts, {@code null} to read them from the index ({@code textBuilder} and {@code enricher})
      */
     public record Parts(EntityDocumentGateway gateway, EntityMappingRegistrar registrar, EmbeddingClient client,
-            EmbeddingTextBuilder textBuilder, int dimension, EntityLabelEnricher enricher) {
+            EmbeddingTextBuilder textBuilder, int dimension, EntityLabelEnricher enricher, EntityTextSource textSource) {
 
         /**
-         * Parts without label enrichment.
+         * Parts reading the texts from the index fields, without label enrichment.
          *
          * @param gateway the search engine calls
          * @param registrar maps the vector fields once per concrete index
@@ -91,59 +93,78 @@ public class EmbeddingProcessor {
          */
         public Parts(EntityDocumentGateway gateway, EntityMappingRegistrar registrar, EmbeddingClient client,
                 EmbeddingTextBuilder textBuilder, int dimension) {
-            this(gateway, registrar, client, textBuilder, dimension, null);
+            this(gateway, registrar, client, textBuilder, dimension, null, null);
         }
     }
 
     /**
-     * Computes and writes the vectors of the documents whose text changed.
+     * Computes and writes the vectors of the documents whose texts changed: the whole text in {@code emb} and, when the
+     * texts have aspects, one vector per aspect in the nested {@code emb_aspects}.
      *
      * @param index the index or alias name
-     * @param documentIds the entity documents, at most one becpg-ai batch
-     * @return the number of vectors written
-     * @throws IOException if the search engine or becpg-ai cannot be reached (the batch is retried)
-     * @throws KnnUnavailableException if the index refused the vector mapping
-     * @throws EmbeddingRejectedException if becpg-ai refused the batch or answered unusable vectors
+     * @param documentIds the entity documents, at most one batch
+     * @return the number of documents written
+     * @throws IOException if the search engine, the repository or becpg-ai cannot be reached (the batch is retried)
+     * @throws KnnUnavailableException if the index refused the mapping of the vector fields
+     * @throws EmbeddingRejectedException if becpg-ai or the repository refused the batch or answered unusable vectors
      */
     public int process(String index, List<String> documentIds) throws IOException {
         if (!parts.registrar().ensureMapping(index)) {
             throw new KnnUnavailableException("Index " + index + " refused the mapping of the vector fields");
         }
-        Map<String, Map<String, List<String>>> sources = parts.gateway().readKeywordFields(index, documentIds, readFields);
-        Map<String, String> labels = parts.enricher() == null ? Map.of() : parts.enricher().enrich(index, sources.keySet());
-        List<PendingText> pending = selectPending(sources, labels);
+        Map<String, Map<String, List<String>>> states = parts.gateway().readKeywordFields(index, documentIds, STATE_FIELDS);
+        Map<String, EntityTexts> texts = textSource.texts(index, documentIds);
+        List<PendingText> pending = selectPending(states, texts);
         if (pending.isEmpty()) {
             return 0;
         }
-        EmbeddingBatch batch = parts.client().embed(textsOf(pending));
-        checkBatch(batch, pending.size());
-        lastModel = batch.model();
-        Map<String, Map<String, Object>> documents = documentsOf(pending, batch);
+        List<String> flat = new ArrayList<>();
+        for (PendingText text : pending) {
+            flat.add(text.texts().whole());
+            text.texts().aspects().forEach(aspect -> flat.add(aspect.text()));
+        }
+        List<float[]> vectors = embedAll(flat);
+        Map<String, Map<String, Object>> documents = documentsOf(pending, vectors, lastModel);
         parts.gateway().partialUpdate(index, documents);
         if (LOGGER.isDebugEnabled()) {
-            LOGGER.debug("Wrote {} vectors of model {} ({} documents read)", documents.size(), batch.model(), documentIds.size());
+            LOGGER.debug("Wrote the vectors of {} documents, {} texts, model {}", documents.size(), flat.size(), lastModel);
         }
         return documents.size();
     }
 
     /**
-     * @param sources the values read, by document found
-     * @param labels the label lines of the documents that have some
-     * @return the documents that need a new vector, with their text and fingerprint
+     * @param states the hash and model of the documents found, by id
+     * @param texts the texts of the documents that have some
+     * @return the documents that need new vectors
      */
-    List<PendingText> selectPending(Map<String, Map<String, List<String>>> sources, Map<String, String> labels) {
+    List<PendingText> selectPending(Map<String, Map<String, List<String>>> states, Map<String, EntityTexts> texts) {
         List<PendingText> pending = new ArrayList<>();
-        for (Map.Entry<String, Map<String, List<String>>> source : sources.entrySet()) {
-            String text = parts.textBuilder().buildText(source.getValue(), labels.get(source.getKey()));
-            if (text.isEmpty()) {
+        for (Map.Entry<String, EntityTexts> text : texts.entrySet()) {
+            Map<String, List<String>> state = states.get(text.getKey());
+            if (state == null) {
                 continue;
             }
-            String hash = EmbeddingTextBuilder.fingerprint(text);
-            if (needsVector(source.getValue(), hash)) {
-                pending.add(new PendingText(source.getKey(), text, hash));
+            String hash = text.getValue().fingerprint();
+            if (needsVector(state, hash)) {
+                pending.add(new PendingText(text.getKey(), text.getValue(), hash));
             }
         }
         return pending;
+    }
+
+    private List<float[]> embedAll(List<String> texts) throws IOException {
+        List<float[]> vectors = new ArrayList<>(texts.size());
+        for (int from = 0; from < texts.size(); from += MAX_TEXTS_PER_REQUEST) {
+            List<String> chunk = texts.subList(from, Math.min(texts.size(), from + MAX_TEXTS_PER_REQUEST));
+            EmbeddingBatch batch = parts.client().embed(chunk);
+            checkBatch(batch, chunk.size());
+            if (lastModel != null && !lastModel.equals(batch.model()) && from > 0) {
+                throw new IOException("becpg-ai changed its model within a batch, will be retried");
+            }
+            lastModel = batch.model();
+            vectors.addAll(batch.vectors());
+        }
+        return vectors;
     }
 
     private boolean needsVector(Map<String, List<String>> values, String hash) {
@@ -164,15 +185,22 @@ public class EmbeddingProcessor {
         }
     }
 
-    private static Map<String, Map<String, Object>> documentsOf(List<PendingText> pending, EmbeddingBatch batch) {
+    private static Map<String, Map<String, Object>> documentsOf(List<PendingText> pending, List<float[]> vectors, String model) {
         Map<String, Map<String, Object>> documents = new LinkedHashMap<>();
-        for (int i = 0; i < pending.size(); i++) {
-            PendingText text = pending.get(i);
-            Optional<float[]> unit = VectorNormalizer.normalize(batch.vectors().get(i));
-            if (unit.isPresent()) {
+        int next = 0;
+        for (PendingText text : pending) {
+            Optional<float[]> whole = VectorNormalizer.normalize(vectors.get(next++));
+            List<Map<String, Object>> aspects = new ArrayList<>();
+            for (EntityTexts.AspectText aspect : text.texts().aspects()) {
+                Optional<float[]> unit = VectorNormalizer.normalize(vectors.get(next++));
+                unit.ifPresent(vector -> aspects.add(Map.of(EmbeddingMappingBuilder.ASPECT_NAME_FIELD, aspect.name(),
+                        EmbeddingMappingBuilder.ASPECT_VECTOR_FIELD, vector)));
+            }
+            if (whole.isPresent()) {
                 Map<String, Object> fields = new HashMap<>();
-                fields.put(EmbeddingMappingBuilder.VECTOR_FIELD, unit.get());
-                fields.put(EmbeddingMappingBuilder.MODEL_FIELD, batch.model());
+                fields.put(EmbeddingMappingBuilder.VECTOR_FIELD, whole.get());
+                fields.put(EmbeddingMappingBuilder.ASPECTS_FIELD, aspects);
+                fields.put(EmbeddingMappingBuilder.MODEL_FIELD, model);
                 fields.put(EmbeddingMappingBuilder.HASH_FIELD, text.hash());
                 documents.put(text.documentId(), fields);
             }
@@ -180,25 +208,17 @@ public class EmbeddingProcessor {
         return documents;
     }
 
-    private static List<String> textsOf(List<PendingText> pending) {
-        List<String> texts = new ArrayList<>(pending.size());
-        for (PendingText text : pending) {
-            texts.add(text.text());
-        }
-        return texts;
-    }
-
     private static String firstOf(List<String> values) {
         return values == null || values.isEmpty() ? null : values.get(0);
     }
 
     /**
-     * A document whose vector must be computed.
+     * A document whose vectors must be computed.
      *
      * @param documentId the document id (node uuid)
-     * @param text the consolidated text
-     * @param hash its fingerprint
+     * @param texts its texts
+     * @param hash their fingerprint
      */
-    record PendingText(String documentId, String text, String hash) {
+    record PendingText(String documentId, EntityTexts texts, String hash) {
     }
 }

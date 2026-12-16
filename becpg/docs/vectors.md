@@ -21,7 +21,44 @@ halves the memory of the graph for a recall loss below one point on text embeddi
 quantisation for Faiss (int8 exists for the Lucene engine only), so fp16 is the default (`becpg.embedding.encoder=none`
 keeps 32-bit floats).
 
-### Consolidated text
+### Texts per aspect (default: `becpg.embedding.text-source=repository`)
+
+The repository builds the texts: `POST <alfresco.repository.url>/service/api/solr/becpg/embedding-texts`
+`{"nodeRefs": [...]}` (under `/api/solr`, so the repository checks the search shared secret, header
+`X-Alfresco-Search-Secret` = `alfresco.content.transform.sharedSecret`) answers one text per **aspect** of each entity.
+The aspects are configured per instance on the AI publication channel (`becpg-ai`), key `embedding` of
+`bp:pubChannelConfig`: a pack by business (`food` by default, `cosmetic`, `none`) whose aspects the instance replaces,
+adds to or disables, with the locales of the texts:
+
+```json
+"embedding": { "pack": "cosmetic", "locales": ["fr", "en"],
+  "aspects": [ { "name": "sensory", "types": ["bcpg:finishedProduct"],
+                 "lists": [ { "list": "bcpg:organoList", "fields": ["bcpg:organoListOrgano", "bcpg:organoListValue"] } ] } ],
+  "disabledAspects": ["claims"] }
+```
+
+An aspect names entity fields and data list columns, `assoc|property` for a property of an association target (the
+function of an ingredient), with `sort`, `max` and `when` on the rows; any type, list or field of the instance models,
+client models included. The `food` pack: `identity` (names, description, hierarchy, suppliers), `composition`
+(ingredients with their function and origin, compositions), `sensory` (`bcpg:organoList`), `claims` (claims held,
+voluntary allergens). Numbers (costs, nutrients, LCA) are left to the data list filters: a text embedding does not
+compare numbers.
+
+The indexer writes:
+
+| Field | Content |
+|---|---|
+| `emb` | vector of the whole text (the aspect texts one after the other, cut at `max-text-length`): similar entities, search on every aspect |
+| `emb_aspects` | nested, `{aspect: keyword, emb: knn_vector}` per aspect: search on one aspect |
+| `emb_hash` | fingerprint of every text: a change of one aspect, or of the channel configuration, gives new vectors |
+
+becpg-ai receives the whole text and the aspect texts of a batch in requests of at most 64 texts. Changing the aspects
+on the channel then running `embed-backfill` recomputes only the entities whose texts changed.
+
+`becpg.embedding.text-source=index` (or no `alfresco.repository.url`) keeps the texts read from the indexed document,
+below, with no aspect.
+
+### Consolidated text (`text-source=index`)
 
 One line per property that has a value, `<localName>: <values>`, in the configured order, cut at
 `becpg.embedding.max-text-length` characters. Default fields (`becpg.embedding.text-fields`):
@@ -114,7 +151,8 @@ returned unchanged.
 | `becpg.embedding.ai-token` | empty | becpg-ai `ai.internal.auth.token` |
 | `becpg.embedding.dimension` | 768 | must equal `ai.internal.embed.dimension` |
 | `becpg.embedding.entity-types` | finished, semi-finished, local semi-finished, raw material, packaging material, packaging kit, resource, supplier, client, specification | |
-| `becpg.embedding.text-fields` | see above | |
+| `becpg.embedding.text-source` | `repository` | `repository` (aspects of the AI channel) or `index` |
+| `becpg.embedding.text-fields` | see above | `text-source=index` |
 | `becpg.embedding.max-text-length` | 4000 | characters |
 | `becpg.embedding.batch-size` | 32 | texts per becpg-ai request |
 | `becpg.embedding.queue-capacity` | 20000 | documents waiting |
