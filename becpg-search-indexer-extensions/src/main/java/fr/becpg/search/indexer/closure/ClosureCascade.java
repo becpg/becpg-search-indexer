@@ -43,6 +43,11 @@ import org.slf4j.LoggerFactory;
  * <li>removals: the entities still indexed with a deleted or archived node in a closure field (every level above it, the products of a collection or specification) get all their closures recomputed.</li>
  * </ul>
  * The entities written by the chunk itself are skipped: their fields were just written.
+ * <p>
+ * Every lookup runs even when the budget is exhausted, capped at {@code becpg.closure.backlog-lookup-limit} entities
+ * (plus the entities of the chunk): the candidates the budget grants are written at once, the others are queued in the
+ * {@link ClosureBacklog} and recomputed later by {@link ClosureBacklogDrainer}. Only the entities beyond the lookup cap
+ * are lost (logged at WARN); they keep a stale closure until they are written again.
  */
 public class ClosureCascade {
 
@@ -51,23 +56,33 @@ public class ClosureCascade {
     private static final String WHERE_USED = "where-used";
     private static final String REFERENCES = "collections and specifications";
     private static final String REMOVALS = "deleted or archived entities";
+    private static final String LOOKUP_LIMIT_PROPERTY = ClosureIndexingProperties.PREFIX + ".backlog-lookup-limit";
 
-    private final ClosureReader reader;
-    private final EntityDocumentGateway gateway;
-    private final EntityDocumentWriter writer;
+    private final CascadeParts parts;
     private final CascadeBudget budget;
+    private final int backlogLookupLimit;
 
     /**
+     * The collaborators of the cascade.
+     *
      * @param reader the closure reader
      * @param gateway the search engine calls, to find the documents still referencing a written entity
      * @param writer the bulk writer of partial updates
-     * @param budget the cascade budget of the cycle
+     * @param backlog the durable queue of the entities beyond the budget
      */
-    public ClosureCascade(ClosureReader reader, EntityDocumentGateway gateway, EntityDocumentWriter writer, CascadeBudget budget) {
-        this.reader = reader;
-        this.gateway = gateway;
-        this.writer = writer;
+    public record CascadeParts(ClosureReader reader, EntityDocumentGateway gateway, EntityDocumentWriter writer,
+            ClosureBacklog backlog) {
+    }
+
+    /**
+     * @param parts the collaborators
+     * @param budget the cascade budget of the cycle
+     * @param backlogLookupLimit the maximum number of entities one lookup returns, whatever the budget left
+     */
+    public ClosureCascade(CascadeParts parts, CascadeBudget budget, int backlogLookupLimit) {
+        this.parts = parts;
         this.budget = budget;
+        this.backlogLookupLimit = backlogLookupLimit;
     }
 
     /**
@@ -92,10 +107,13 @@ public class ClosureCascade {
     public record RemovalRequest(String index, Set<String> removedUuids, List<EntityNode> written, ClosureQNameIds ids) {
     }
 
+    private record Target(String index, ClosureScope scope, ClosureQNameIds ids, String reason) {
+    }
+
     /**
      * Recomputes the closures of the entities still indexed as using or referencing removed nodes.
      * <p>
-     * A deleted or archived node has lost its associations in the database, so the entities above it are found in the index: their closure fields hold its node reference. Their closures are read again from the database, without it.
+     * A deleted or archived node has lost its associations in the database, so the entities above it are found in the index: their closure fields hold its node reference. Their closures are read again from the database, without it, at once within the budget, through the backlog beyond it.
      *
      * @param request what the chunk removed
      * @throws UncheckedIOException if the search engine cannot be reached
@@ -104,33 +122,31 @@ public class ClosureCascade {
         if (request.removedUuids().isEmpty()) {
             return;
         }
-        if (budget.remaining() == 0) {
-            budget.refuseUnknown(REMOVALS);
-            return;
-        }
         Set<Long> writtenIds = new HashSet<>(EntityDocumentWriter.idsOf(request.written()));
-        List<EntityNode> referencing = budget.take(excluding(referencingRemoved(request), writtenIds), REMOVALS);
-        write(request.index(), referencing, ClosureScope.ALL, request.ids());
+        List<EntityNode> referencing = excluding(referencingRemoved(request), writtenIds);
+        int written = apply(new Target(request.index(), ClosureScope.ALL, request.ids(), REMOVALS), referencing);
         if (LOGGER.isDebugEnabled()) {
-            LOGGER.debug("Closure cascade of {} removed nodes: {} entities", request.removedUuids().size(), referencing.size());
+            LOGGER.debug("Closure cascade of {} removed nodes: {} entities, {} written", request.removedUuids().size(),
+                    referencing.size(), written);
         }
     }
 
     /**
-     * Updates the closures of the entities depending on the written ones.
+     * Updates the closures of the entities depending on the written ones, at once within the budget, through the backlog beyond it.
      *
      * @param request what the chunk wrote and what changed
      * @throws UncheckedIOException if the search engine cannot be reached
      */
     public void propagate(CascadeRequest request) {
         Set<Long> writtenIds = new HashSet<>(EntityDocumentWriter.idsOf(request.written()));
-        List<EntityNode> ancestors = budget.take(excluding(ancestorsOf(request), writtenIds), WHERE_USED);
-        write(request, ancestors, ClosureScope.WHERE_USED);
-        List<EntityNode> dependents = budget.take(excluding(dependentsOf(request), writtenIds), REFERENCES);
-        write(request, dependents, ClosureScope.REFERENCES);
+        List<EntityNode> ancestors = excluding(ancestorsOf(request), writtenIds);
+        int ancestorsWritten = apply(new Target(request.index(), ClosureScope.WHERE_USED, request.ids(), WHERE_USED), ancestors);
+        List<EntityNode> dependents = excluding(dependentsOf(request), writtenIds);
+        int dependentsWritten = apply(new Target(request.index(), ClosureScope.REFERENCES, request.ids(), REFERENCES),
+                dependents);
         if (LOGGER.isDebugEnabled()) {
-            LOGGER.debug("Closure cascade of {} entities: {} ancestors, {} dependents", writtenIds.size(), ancestors.size(),
-                    dependents.size());
+            LOGGER.debug("Closure cascade of {} entities: {} ancestors ({} written), {} dependents ({} written)",
+                    writtenIds.size(), ancestors.size(), ancestorsWritten, dependents.size(), dependentsWritten);
         }
     }
 
@@ -149,27 +165,51 @@ public class ClosureCascade {
         return kept;
     }
 
+    /**
+     * Writes the candidates the budget grants and queues the others; the queue is written first, so a failure never
+     * loses a refused candidate.
+     *
+     * @param target the index, scope and qname ids of the propagation
+     * @param candidates the entities to update, in order
+     * @return the number of candidates written at once
+     */
+    private int apply(Target target, List<EntityNode> candidates) {
+        List<EntityNode> granted = budget.take(candidates, target.reason());
+        queue(target, candidates.subList(granted.size(), candidates.size()));
+        write(target, granted);
+        return granted.size();
+    }
+
+    private void queue(Target target, List<EntityNode> refused) {
+        if (refused.isEmpty()) {
+            return;
+        }
+        try {
+            parts.backlog().add(target.index(), target.scope(), refused);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot queue " + refused.size() + " entities in the closure backlog", e);
+        }
+    }
+
     private List<EntityNode> ancestorsOf(CascadeRequest request) {
         if (request.whereUsedChanged().isEmpty()) {
             return List.of();
         }
-        if (budget.remaining() == 0) {
-            budget.refuseUnknown(WHERE_USED);
-            return List.of();
-        }
-        return reader.ancestors(request.whereUsedChanged(), request.ids(), lookupLimit(request));
+        int limit = lookupLimit(request.written().size());
+        List<EntityNode> ancestors = parts.reader().ancestors(request.whereUsedChanged(), request.ids(), limit);
+        warnIfCapped(ancestors.size(), limit, WHERE_USED);
+        return ancestors;
     }
 
     private List<EntityNode> dependentsOf(CascadeRequest request) {
-        if (budget.remaining() == 0) {
-            return List.of();
-        }
-        int limit = lookupLimit(request);
+        int limit = lookupLimit(request.written().size());
         Map<Long, EntityNode> dependents = new LinkedHashMap<>();
-        for (EntityNode node : reader.dependents(EntityDocumentWriter.idsOf(request.written()), request.ids(), limit)) {
+        List<EntityNode> listed = parts.reader().dependents(EntityDocumentWriter.idsOf(request.written()), request.ids(), limit);
+        warnIfCapped(listed.size(), limit, REFERENCES);
+        for (EntityNode node : listed) {
             dependents.putIfAbsent(node.id(), node);
         }
-        for (EntityNode node : reader.nodesByUuid(stillReferencing(request, limit))) {
+        for (EntityNode node : parts.reader().nodesByUuid(stillReferencing(request, limit))) {
             dependents.putIfAbsent(node.id(), node);
         }
         return new ArrayList<>(dependents.values());
@@ -178,10 +218,12 @@ public class ClosureCascade {
     private List<String> stillReferencing(CascadeRequest request, int limit) {
         List<String> nodeRefs = new ArrayList<>();
         for (EntityNode node : request.written()) {
-            nodeRefs.add(reader.nodeRef(node.uuid()));
+            nodeRefs.add(parts.reader().nodeRef(node.uuid()));
         }
         try {
-            return gateway.findReferencing(request.index(), ClosureFields.referenceFields(), nodeRefs, limit);
+            List<String> found = parts.gateway().findReferencing(request.index(), ClosureFields.referenceFields(), nodeRefs, limit);
+            warnIfCapped(found.size(), limit, REFERENCES);
+            return found;
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot find the documents referencing the written entities", e);
         }
@@ -190,37 +232,42 @@ public class ClosureCascade {
     private List<EntityNode> referencingRemoved(RemovalRequest request) {
         List<String> nodeRefs = new ArrayList<>();
         for (String uuid : request.removedUuids()) {
-            nodeRefs.add(reader.nodeRef(uuid));
+            nodeRefs.add(parts.reader().nodeRef(uuid));
         }
+        int limit = lookupLimit(request.written().size());
         List<String> found;
         try {
-            found = gateway.findReferencing(request.index(), ClosureFields.allFields(), nodeRefs,
-                    lookupLimit(request.written().size()));
+            found = parts.gateway().findReferencing(request.index(), ClosureFields.allFields(), nodeRefs, limit);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot find the documents referencing the removed nodes", e);
         }
+        warnIfCapped(found.size(), limit, REMOVALS);
         List<String> live = new ArrayList<>(found);
         live.removeAll(request.removedUuids());
-        return reader.nodesByUuid(live);
+        return parts.reader().nodesByUuid(live);
     }
 
-    private int lookupLimit(CascadeRequest request) {
-        return lookupLimit(request.written().size());
-    }
-
+    /**
+     * @param writtenCount the entities of the chunk, which a lookup may return and which are then skipped
+     * @return the maximum number of entities one lookup returns
+     */
     private int lookupLimit(int writtenCount) {
-        return (int) Math.min(Integer.MAX_VALUE, (long) budget.remaining() + writtenCount + 1);
+        return (int) Math.min(Integer.MAX_VALUE, (long) Math.max(backlogLookupLimit, budget.remaining()) + writtenCount);
     }
 
-    private void write(CascadeRequest request, List<EntityNode> nodes, ClosureScope scope) {
-        write(request.index(), nodes, scope, request.ids());
+    private static void warnIfCapped(int found, int limit, String reason) {
+        if (found >= limit) {
+            LOGGER.warn("Closure cascade lookup capped at {} entities ({}): the entities beyond are neither updated nor queued"
+                    + " and keep a stale closure until written again; raise {}", limit, reason, LOOKUP_LIMIT_PROPERTY);
+        }
     }
 
-    private void write(String index, List<EntityNode> nodes, ClosureScope scope, ClosureQNameIds ids) {
+    private void write(Target target, List<EntityNode> nodes) {
         if (nodes.isEmpty()) {
             return;
         }
-        Map<Long, Map<String, List<String>>> values = reader.read(EntityDocumentWriter.idsOf(nodes), scope, ids);
-        writer.write(index, EntityDocumentWriter.documentsOf(nodes, values));
+        Map<Long, Map<String, List<String>>> values = parts.reader().read(EntityDocumentWriter.idsOf(nodes), target.scope(),
+                target.ids());
+        parts.writer().write(target.index(), EntityDocumentWriter.documentsOf(nodes, values));
     }
 }

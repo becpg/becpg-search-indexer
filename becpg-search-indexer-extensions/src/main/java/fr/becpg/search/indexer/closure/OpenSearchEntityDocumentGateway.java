@@ -38,12 +38,16 @@ import org.opensearch.client.opensearch.OpenSearchClient;
 import org.opensearch.client.opensearch._types.ErrorCause;
 import org.opensearch.client.opensearch._types.FieldValue;
 import org.opensearch.client.opensearch._types.OpenSearchException;
+import org.opensearch.client.opensearch._types.Time;
 import org.opensearch.client.opensearch._types.mapping.Property;
 import org.opensearch.client.opensearch._types.query_dsl.Query;
 import org.opensearch.client.opensearch.core.BulkRequest;
 import org.opensearch.client.opensearch.core.BulkResponse;
+import org.opensearch.client.opensearch.core.ClearScrollRequest;
 import org.opensearch.client.opensearch.core.MgetRequest;
 import org.opensearch.client.opensearch.core.MgetResponse;
+import org.opensearch.client.opensearch.core.ScrollRequest;
+import org.opensearch.client.opensearch.core.ScrollResponse;
 import org.opensearch.client.opensearch.core.SearchRequest;
 import org.opensearch.client.opensearch.core.SearchResponse;
 import org.opensearch.client.opensearch.core.bulk.BulkOperation;
@@ -76,6 +80,8 @@ public class OpenSearchEntityDocumentGateway implements EntityDocumentGateway {
     private static final char PATH_SEPARATOR = '.';
     /** Default {@code index.max_result_window}: a larger size is refused with HTTP 400. */
     static final int MAX_RESULT_WINDOW = 10_000;
+    /** How long a scroll of a lookup beyond {@link #MAX_RESULT_WINDOW} stays open between two pages. */
+    private static final Time SCROLL_KEEP_ALIVE = Time.of(time -> time.time("1m"));
 
     private static final String NESTED_FIELDS_LIMIT_SETTING = "index.mapping.nested_fields.limit";
     /** Nested fields kept free above the beCPG ones: the vectors per aspect, the upstream ones. */
@@ -272,15 +278,62 @@ public class OpenSearchEntityDocumentGateway implements EntityDocumentGateway {
         return anyOf(clauses);
     }
 
+    /**
+     * Searches document ids: one search within {@code max_result_window}, a scroll by pages of that size beyond it.
+     */
     private List<String> searchIds(String index, Query query, int limit) throws IOException {
-        SearchRequest request = SearchRequest.of(builder -> builder.index(index).size(Math.min(limit, MAX_RESULT_WINDOW))
-                .source(source -> source.fetch(false)).query(query));
+        boolean scrolled = limit > MAX_RESULT_WINDOW;
+        SearchRequest request = SearchRequest.of(builder -> {
+            builder.index(index).size(Math.min(limit, MAX_RESULT_WINDOW)).source(source -> source.fetch(false)).query(query);
+            return scrolled ? builder.scroll(SCROLL_KEEP_ALIVE) : builder;
+        });
         SearchResponse<JsonData> response = client.search(request, JsonData.class);
         List<String> ids = new ArrayList<>();
-        for (Hit<JsonData> hit : response.hits().hits()) {
-            ids.add(hit.id());
+        addIds(response.hits().hits(), ids, limit);
+        if (scrolled) {
+            scrollIds(response.scrollId(), ids, limit);
         }
         return ids;
+    }
+
+    /**
+     * Reads the next pages of a scroll while each page is full and the limit is not reached, then clears it.
+     */
+    private void scrollIds(String firstScrollId, List<String> ids, int limit) throws IOException {
+        String scrollId = firstScrollId;
+        try {
+            boolean pageFull = ids.size() == MAX_RESULT_WINDOW;
+            while (pageFull && scrollId != null && ids.size() < limit) {
+                String current = scrollId;
+                ScrollResponse<JsonData> page = client.scroll(
+                        ScrollRequest.of(builder -> builder.scrollId(current).scroll(SCROLL_KEEP_ALIVE)), JsonData.class);
+                scrollId = page.scrollId();
+                pageFull = page.hits().hits().size() == MAX_RESULT_WINDOW;
+                addIds(page.hits().hits(), ids, limit);
+            }
+        } finally {
+            clearScroll(scrollId);
+        }
+    }
+
+    private void clearScroll(String scrollId) {
+        if (scrollId == null) {
+            return;
+        }
+        try {
+            client.clearScroll(ClearScrollRequest.of(builder -> builder.scrollId(scrollId)));
+        } catch (IOException | OpenSearchException e) {
+            LOGGER.debug("Cannot clear the scroll of a referencing lookup: {}", e.getMessage());
+        }
+    }
+
+    private static void addIds(List<Hit<JsonData>> hits, List<String> ids, int limit) {
+        for (Hit<JsonData> hit : hits) {
+            if (ids.size() >= limit) {
+                return;
+            }
+            ids.add(hit.id());
+        }
     }
 
     private static List<FieldValue> fieldValues(Collection<String> values) {

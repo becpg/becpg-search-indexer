@@ -33,6 +33,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -46,13 +47,17 @@ import org.alfresco.reindexing.config.PrefixNamespaceConfig;
 
 import fr.becpg.search.indexer.assoc.OpenSearchAssociationIndexGateway;
 import fr.becpg.search.indexer.closure.CascadeBudget;
+import fr.becpg.search.indexer.closure.ClosureBacklog;
+import fr.becpg.search.indexer.closure.ClosureBacklogDrainer;
 import fr.becpg.search.indexer.closure.ClosureCascade;
+import fr.becpg.search.indexer.closure.ClosureFields;
 import fr.becpg.search.indexer.closure.ClosureIndexingProperties;
 import fr.becpg.search.indexer.closure.ClosureQuery;
 import fr.becpg.search.indexer.closure.ClosureReader;
 import fr.becpg.search.indexer.closure.EntityDocumentGateway;
 import fr.becpg.search.indexer.closure.EntityDocumentWriter;
 import fr.becpg.search.indexer.closure.EntityMappingRegistrar;
+import fr.becpg.search.indexer.closure.OpenSearchClosureBacklog;
 import fr.becpg.search.indexer.closure.OpenSearchEntityDocumentGateway;
 import fr.becpg.search.indexer.embedding.EmbeddingProperties;
 import fr.becpg.search.indexer.namespace.RepositoryModelClient;
@@ -73,6 +78,7 @@ public class DatalistIndexingConfiguration {
     private static final String REPOSITORY_URL = "alfresco.repository.url";
     private static final String SHARED_SECRET = "alfresco.content.transform.sharedSecret";
     private static final Duration REPOSITORY_TIMEOUT = Duration.ofSeconds(30);
+    private static final int BACKLOG_BULK_SIZE = 1_000;
 
     /**
      * Static so the post-processor is registered before the other beans are created.
@@ -177,6 +183,40 @@ public class DatalistIndexingConfiguration {
     }
 
     /**
+     * @param openSearchClient the upstream search engine client
+     * @param closureProperties the closure settings
+     * @return the durable queue of the entities the cascade could not update within its budget
+     */
+    @Bean
+    public ClosureBacklog becpgClosureBacklog(OpenSearchClient openSearchClient, ClosureIndexingProperties closureProperties) {
+        return new OpenSearchClosureBacklog(openSearchClient, closureProperties.getBacklogIndex(),
+                new OpenSearchClosureBacklog.BacklogSettings(BACKLOG_BULK_SIZE, System::currentTimeMillis));
+    }
+
+    /**
+     * @param jdbcTemplate the template on the repository database
+     * @param prefixNamespaceConfig the upstream namespace prefix mapping
+     * @param properties the data list settings
+     * @param closureProperties the closure settings
+     * @param elasticsearchProperties the upstream index settings
+     * @param parts the closure and search engine collaborators
+     * @return the drainer of the closure backlog, started with the application context when the closures are enabled
+     */
+    @Bean(destroyMethod = "destroy")
+    @ConditionalOnProperty(prefix = ClosureIndexingProperties.PREFIX, name = "enabled", havingValue = "true")
+    public ClosureBacklogDrainer becpgClosureBacklogDrainer(JdbcTemplate jdbcTemplate,
+            PrefixNamespaceConfig prefixNamespaceConfig, DatalistIndexingProperties properties,
+            ClosureIndexingProperties closureProperties, ElasticsearchProperties elasticsearchProperties, SearchParts parts) {
+        NamedParameterJdbcOperations jdbc = new NamedParameterJdbcTemplate(jdbcTemplate);
+        QNameIdResolver resolver = new QNameIdResolver(jdbc, prefixNamespaceConfig::prefixUriMapper);
+        ClosureBacklogDrainer.DrainParts drainParts = new ClosureBacklogDrainer.DrainParts(parts.closures().backlog(),
+                closureReader(jdbc, properties), new EntityDocumentWriter(parts.gateway(), properties.getUpdateBatchSize()),
+                () -> resolver.resolve(ClosureFields.requiredNames()).closureIds(), parts.registrar()::ensureMapping);
+        return new ClosureBacklogDrainer(drainParts, elasticsearchProperties::getIndexName, new ClosureBacklogDrainer.DrainSettings(
+                closureProperties.getBacklogDrainBatchSize(), closureProperties.getBacklogDrainInterval()));
+    }
+
+    /**
      * @param jdbcTemplate the template on the repository database
      * @param prefixNamespaceConfig the upstream namespace prefix mapping
      * @param becpgDatalistModel the nested list types
@@ -195,7 +235,7 @@ public class DatalistIndexingConfiguration {
                 new NestedLineAssembler(becpgDatalistModel, properties.getMaxLinesPerEntity()));
         EntityDocumentWriter writer = new EntityDocumentWriter(parts.gateway(), properties.getUpdateBatchSize());
         RemovedNodeHandler removals = new RemovedNodeHandler(lineReader, parts.gateway(), writer, RemovedNodeHandler.RemovalSettings
-                .of(becpgDatalistModel, parts.closuresEnabled(), parts.embeddingEnabled()));
+                .of(becpgDatalistModel, parts.closures().enabled(), parts.embeddingEnabled()));
         EntityEnrichment.EnrichmentParts enrichmentParts = new EntityEnrichment.EnrichmentParts(
                 new QNameIdResolver(jdbc, prefixNamespaceConfig::prefixUriMapper), lineReader,
                 closureSupport(jdbc, properties, parts, writer), parts.registrar(), parts.gateway(), writer, removals);
@@ -206,15 +246,18 @@ public class DatalistIndexingConfiguration {
      * @param gateway the search engine calls
      * @param registrar the mapping registrar
      * @param budget the cascade budget
+     * @param backlog the closure backlog
      * @param closureProperties the closure settings
      * @param environment the settings, to know whether the entity vectors are written
      * @return the search engine collaborators of the enrichment
      */
     @Bean
     public SearchParts becpgEntitySearchParts(EntityDocumentGateway gateway, EntityMappingRegistrar registrar,
-            CascadeBudget budget, ClosureIndexingProperties closureProperties, Environment environment) {
+            CascadeBudget budget, ClosureBacklog backlog, ClosureIndexingProperties closureProperties, Environment environment) {
         boolean embedding = environment.getProperty(EMBEDDING_ENABLED, Boolean.class, Boolean.FALSE);
-        return new SearchParts(gateway, registrar, budget, closureProperties.isEnabled(), embedding);
+        ClosureParts closures = new ClosureParts(closureProperties.isEnabled(), budget, backlog,
+                closureProperties.getBacklogLookupLimit());
+        return new SearchParts(gateway, registrar, closures, embedding);
     }
 
     /**
@@ -235,20 +278,38 @@ public class DatalistIndexingConfiguration {
      *
      * @param gateway the search engine calls
      * @param registrar the mapping registrar
-     * @param budget the cascade budget
-     * @param closuresEnabled whether the closures are written
+     * @param closures the cascade settings
      * @param embeddingEnabled whether the entity vectors are written, so an archived entity loses them too
      */
-    public record SearchParts(EntityDocumentGateway gateway, EntityMappingRegistrar registrar, CascadeBudget budget,
-            boolean closuresEnabled, boolean embeddingEnabled) {
+    public record SearchParts(EntityDocumentGateway gateway, EntityMappingRegistrar registrar, ClosureParts closures,
+            boolean embeddingEnabled) {
+    }
+
+    /**
+     * The closure settings and collaborators of the cascade.
+     *
+     * @param enabled whether the closures are written
+     * @param budget the cascade budget
+     * @param backlog the durable queue of the entities beyond the budget
+     * @param backlogLookupLimit the maximum number of entities one cascade lookup returns
+     */
+    public record ClosureParts(boolean enabled, CascadeBudget budget, ClosureBacklog backlog, int backlogLookupLimit) {
     }
 
     private static Optional<ClosureSupport> closureSupport(NamedParameterJdbcOperations jdbc,
             DatalistIndexingProperties properties, SearchParts parts, EntityDocumentWriter writer) {
-        if (!parts.closuresEnabled()) {
+        ClosureParts closures = parts.closures();
+        if (!closures.enabled()) {
             return Optional.empty();
         }
-        ClosureReader reader = new ClosureReader(jdbc, new ClosureQuery(properties.getStore(), properties.getQueryBatchSize()));
-        return Optional.of(new ClosureSupport(reader, new ClosureCascade(reader, parts.gateway(), writer, parts.budget())));
+        ClosureReader reader = closureReader(jdbc, properties);
+        ClosureCascade.CascadeParts cascadeParts = new ClosureCascade.CascadeParts(reader, parts.gateway(), writer,
+                closures.backlog());
+        return Optional.of(new ClosureSupport(reader,
+                new ClosureCascade(cascadeParts, closures.budget(), closures.backlogLookupLimit())));
+    }
+
+    private static ClosureReader closureReader(NamedParameterJdbcOperations jdbc, DatalistIndexingProperties properties) {
+        return new ClosureReader(jdbc, new ClosureQuery(properties.getStore(), properties.getQueryBatchSize()));
     }
 }

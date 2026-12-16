@@ -32,6 +32,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import jakarta.json.Json;
@@ -40,7 +41,12 @@ import jakarta.json.JsonValue;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.opensearch.client.opensearch.OpenSearchClient;
+import org.opensearch.client.opensearch.core.ClearScrollRequest;
+import org.opensearch.client.opensearch.core.ScrollRequest;
+import org.opensearch.client.opensearch.core.ScrollResponse;
 import org.opensearch.client.opensearch.core.SearchRequest;
+import org.opensearch.client.opensearch.core.SearchResponse;
+import org.opensearch.client.opensearch.core.search.Hit;
 import org.opensearch.client.json.JsonData;
 import org.opensearch.client.opensearch._types.ErrorCause;
 import org.opensearch.client.opensearch._types.ErrorResponse;
@@ -63,6 +69,25 @@ class OpenSearchEntityDocumentGatewayTest {
         ArgumentCaptor<SearchRequest> request = ArgumentCaptor.forClass(SearchRequest.class);
         verify(client).search(request.capture(), eq(JsonData.class));
         assertThat(request.getValue().size()).isEqualTo(OpenSearchEntityDocumentGateway.MAX_RESULT_WINDOW);
+    }
+
+    @Test
+    void referencingLookupBeyondTheResultWindowScrollsUntilAPageIsNotFull() throws IOException {
+        OpenSearchClient client = mock(OpenSearchClient.class);
+        when(client.search(any(SearchRequest.class), eq(JsonData.class))).thenReturn(searchPage("s1",
+                OpenSearchEntityDocumentGateway.MAX_RESULT_WINDOW));
+        when(client.scroll(any(ScrollRequest.class), eq(JsonData.class))).thenReturn(scrollPage("s2", 3));
+        OpenSearchEntityDocumentGateway gateway = new OpenSearchEntityDocumentGateway(client);
+
+        List<String> ids = gateway.findReferencing("becpg", List.of("becpg_collections"), List.of("workspace://SpacesStore/a"),
+                200_000);
+
+        assertThat(ids).hasSize(OpenSearchEntityDocumentGateway.MAX_RESULT_WINDOW + 3);
+        ArgumentCaptor<SearchRequest> request = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(client).search(request.capture(), eq(JsonData.class));
+        assertThat(request.getValue().scroll()).isNotNull();
+        verify(client).scroll(any(ScrollRequest.class), eq(JsonData.class));
+        verify(client).clearScroll(any(ClearScrollRequest.class));
     }
 
     @Test
@@ -168,5 +193,24 @@ class OpenSearchEntityDocumentGatewayTest {
             }
             return item;
         });
+    }
+
+    private static SearchResponse<JsonData> searchPage(String scrollId, int size) {
+        return SearchResponse.searchResponseOf(response -> response.took(1L).timedOut(false).scrollId(scrollId)
+                .shards(shards -> shards.total(1).successful(1).failed(0)).hits(hits -> hits.hits(hits(size))));
+    }
+
+    private static ScrollResponse<JsonData> scrollPage(String scrollId, int size) {
+        return ScrollResponse.of(response -> response.took(1L).timedOut(false).scrollId(scrollId)
+                .shards(shards -> shards.total(1).successful(1).failed(0)).hits(hits -> hits.hits(hits(size))));
+    }
+
+    private static List<Hit<JsonData>> hits(int size) {
+        List<Hit<JsonData>> hits = new ArrayList<>(size);
+        for (int i = 0; i < size; i++) {
+            String id = "d" + i;
+            hits.add(Hit.of(hit -> hit.id(id).index("becpg")));
+        }
+        return hits;
     }
 }

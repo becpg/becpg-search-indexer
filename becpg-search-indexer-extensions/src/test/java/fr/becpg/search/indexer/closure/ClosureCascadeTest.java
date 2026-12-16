@@ -22,17 +22,20 @@
 package fr.becpg.search.indexer.closure;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,9 +50,11 @@ class ClosureCascadeTest {
     private static final EntityNode WRITTEN = new EntityNode(1L, "u1");
     private static final EntityNode ANCESTOR = new EntityNode(2L, "u2");
     private static final EntityNode PRODUCT = new EntityNode(3L, "u3");
+    private static final int LOOKUP_LIMIT = 1_000;
 
     private final ClosureReader reader = mock(ClosureReader.class);
     private final EntityDocumentGateway gateway = mock(EntityDocumentGateway.class);
+    private final ClosureBacklog backlog = mock(ClosureBacklog.class);
 
     @BeforeEach
     void readsEmptyClosures() {
@@ -89,23 +94,55 @@ class ClosureCascadeTest {
     }
 
     @Test
-    void exhaustedBudgetWritesNothing() throws IOException {
+    void exhaustedBudgetStillLooksUpAndQueuesEverything() throws IOException {
         when(reader.ancestors(anyCollection(), any(ClosureQNameIds.class), anyInt())).thenReturn(List.of(ANCESTOR));
         when(reader.dependents(anyCollection(), any(ClosureQNameIds.class), anyInt())).thenReturn(List.of(PRODUCT));
 
         cascade(0).propagate(request(Set.of(1L)));
 
         verify(gateway, never()).partialUpdate(any(String.class), anyMap());
+        verify(backlog).add(INDEX, ClosureScope.WHERE_USED, List.of(ANCESTOR));
+        verify(backlog).add(INDEX, ClosureScope.REFERENCES, List.of(PRODUCT));
     }
 
     @Test
-    void lookupLimitLeavesRoomForTheWrittenEntities() {
+    void candidatesRefusedByTheBudgetAreQueuedNotDropped() throws IOException {
+        EntityNode other = new EntityNode(4L, "u4");
+        when(reader.ancestors(eq(Set.of(1L)), any(ClosureQNameIds.class), anyInt())).thenReturn(List.of(ANCESTOR, other));
+
+        cascade(1).propagate(request(Set.of(1L)));
+
+        verify(gateway).partialUpdate(INDEX, Map.of("u2", Map.of("becpg_wused_compo", List.of("x"))));
+        verify(backlog).add(INDEX, ClosureScope.WHERE_USED, List.of(other));
+    }
+
+    @Test
+    void nothingIsQueuedWithinTheBudget() throws IOException {
+        when(reader.ancestors(eq(Set.of(1L)), any(ClosureQNameIds.class), anyInt())).thenReturn(List.of(ANCESTOR));
+
+        cascade(10).propagate(request(Set.of(1L)));
+
+        verify(backlog, never()).add(any(String.class), any(ClosureScope.class), anyCollection());
+    }
+
+    @Test
+    void unreachableBacklogFailsTheChunk() throws IOException {
+        when(reader.ancestors(eq(Set.of(1L)), any(ClosureQNameIds.class), anyInt())).thenReturn(List.of(ANCESTOR));
+        doThrow(new IOException("down")).when(backlog).add(any(String.class), any(ClosureScope.class), anyCollection());
+        ClosureCascade cascade = cascade(0);
+        ClosureCascade.CascadeRequest request = request(Set.of(1L));
+
+        assertThrows(UncheckedIOException.class, () -> cascade.propagate(request));
+    }
+
+    @Test
+    void lookupLimitIsTheBacklogLimitPlusTheWrittenEntities() {
         ArgumentCaptor<Integer> limit = ArgumentCaptor.forClass(Integer.class);
         when(reader.dependents(anyCollection(), any(ClosureQNameIds.class), limit.capture())).thenReturn(List.of());
 
         cascade(5).propagate(request(Set.of()));
 
-        assertThat(limit.getValue()).isEqualTo(5 + 1 + 1);
+        assertThat(limit.getValue()).isEqualTo(LOOKUP_LIMIT + 1);
     }
 
     @Test
@@ -131,15 +168,28 @@ class ClosureCascadeTest {
     }
 
     @Test
-    void removalWithoutBudgetOrRemovedNodeSearchesNothing() throws IOException {
-        cascade(0).propagateRemoval(removal(Set.of("gone")));
+    void removalWithoutRemovedNodeSearchesNothing() throws IOException {
         cascade(10).propagateRemoval(removal(Set.of()));
 
         verify(gateway, never()).findReferencing(any(String.class), anyCollection(), anyCollection(), anyInt());
     }
 
+    @Test
+    void removalWithoutBudgetStillSearchesAndQueuesEveryClosure() throws IOException {
+        when(gateway.findReferencing(eq(INDEX), eq(ClosureFields.allFields()), anyCollection(), eq(LOOKUP_LIMIT + 1)))
+                .thenReturn(List.of("u2"));
+        when(reader.nodesByUuid(List.of("u2"))).thenReturn(List.of(ANCESTOR));
+
+        cascade(0).propagateRemoval(removal(Set.of("gone")));
+
+        verify(backlog).add(INDEX, ClosureScope.ALL, List.of(ANCESTOR));
+        verify(gateway, never()).partialUpdate(any(String.class), anyMap());
+    }
+
     private ClosureCascade cascade(int limit) {
-        return new ClosureCascade(reader, gateway, new EntityDocumentWriter(gateway, 10), new CascadeBudget(limit));
+        ClosureCascade.CascadeParts parts = new ClosureCascade.CascadeParts(reader, gateway,
+                new EntityDocumentWriter(gateway, 10), backlog);
+        return new ClosureCascade(parts, new CascadeBudget(limit), LOOKUP_LIMIT);
     }
 
     private static ClosureCascade.RemovalRequest removal(Set<String> removedUuids) {

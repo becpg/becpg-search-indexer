@@ -21,6 +21,8 @@
  */
 package fr.becpg.search.indexer.closure;
 
+import java.time.Duration;
+
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -33,9 +35,15 @@ public class ClosureIndexingProperties {
     public static final String PREFIX = "becpg.closure";
 
     private static final int DEFAULT_CASCADE_LIMIT = 10_000;
+    private static final int DEFAULT_BACKLOG_LOOKUP_LIMIT = 200_000;
+    private static final String DEFAULT_BACKLOG_INDEX = "becpg-closure-backlog";
+    private static final Duration DEFAULT_BACKLOG_DRAIN_INTERVAL = Duration.ofSeconds(30);
 
     private boolean enabled;
     private int cascadeLimit = DEFAULT_CASCADE_LIMIT;
+    private int backlogLookupLimit = DEFAULT_BACKLOG_LOOKUP_LIMIT;
+    private String backlogIndex = DEFAULT_BACKLOG_INDEX;
+    private Duration backlogDrainInterval = DEFAULT_BACKLOG_DRAIN_INTERVAL;
 
     /**
      * @return whether the closure fields are written
@@ -63,5 +71,54 @@ public class ClosureIndexingProperties {
      */
     public void setCascadeLimit(int cascadeLimit) {
         this.cascadeLimit = cascadeLimit;
+    }
+
+    /**
+     * @return the maximum number of entities one cascade lookup returns, whatever the budget left; beyond, the entities are neither updated nor queued
+     */
+    public int getBacklogLookupLimit() {
+        return backlogLookupLimit;
+    }
+
+    /**
+     * @param backlogLookupLimit the maximum number of entities one cascade lookup returns
+     */
+    public void setBacklogLookupLimit(int backlogLookupLimit) {
+        this.backlogLookupLimit = backlogLookupLimit;
+    }
+
+    /**
+     * @return the name of the index holding the closure backlog, shared by the instances of a cluster
+     */
+    public String getBacklogIndex() {
+        return backlogIndex;
+    }
+
+    /**
+     * @param backlogIndex the name of the index holding the closure backlog
+     */
+    public void setBacklogIndex(String backlogIndex) {
+        this.backlogIndex = backlogIndex;
+    }
+
+    /**
+     * @return the delay between two runs of the closure backlog drainer
+     */
+    public Duration getBacklogDrainInterval() {
+        return backlogDrainInterval;
+    }
+
+    /**
+     * @param backlogDrainInterval the delay between two runs of the closure backlog drainer
+     */
+    public void setBacklogDrainInterval(Duration backlogDrainInterval) {
+        this.backlogDrainInterval = backlogDrainInterval;
+    }
+
+    /**
+     * @return the entries one drainer run recomputes: the cascade limit, or its default when the cascade limit is 0
+     */
+    public int getBacklogDrainBatchSize() {
+        return cascadeLimit > 0 ? cascadeLimit : DEFAULT_CASCADE_LIMIT;
     }
 }

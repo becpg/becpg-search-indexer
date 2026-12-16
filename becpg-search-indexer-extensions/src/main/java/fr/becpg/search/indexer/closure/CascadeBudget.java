@@ -33,7 +33,10 @@ import org.slf4j.LoggerFactory;
 /**
  * Caps the number of entities an indexing cycle updates because something they use or reference changed.
  * <p>
- * A raw material used by tens of thousands of products would otherwise rewrite them all within one chunk. The entities beyond the cap keep their previous closure until they are written again; the first refusal of a cycle is logged at WARN, the total at the start of the next cycle. Thread-safe.
+ * A raw material used by tens of thousands of products would otherwise rewrite them all within one chunk. The entities
+ * beyond the cap are not dropped: {@link ClosureCascade} queues them in the {@link ClosureBacklog}, which
+ * {@link ClosureBacklogDrainer} recomputes in the background. The first deferral of a cycle is logged at WARN, the total
+ * at the start of the next cycle. Thread-safe.
  */
 public class CascadeBudget {
 
@@ -41,7 +44,7 @@ public class CascadeBudget {
 
     private final int limit;
     private final AtomicInteger used = new AtomicInteger();
-    private final AtomicLong skipped = new AtomicLong();
+    private final AtomicLong deferred = new AtomicLong();
     private final AtomicBoolean reported = new AtomicBoolean();
 
     /**
@@ -56,13 +59,13 @@ public class CascadeBudget {
     }
 
     /**
-     * Starts a new cycle, reporting the entities the previous one left stale.
+     * Starts a new cycle, reporting the entities the previous one deferred to the backlog.
      */
     public void reset() {
-        long previouslySkipped = skipped.getAndSet(0);
-        if (previouslySkipped > 0) {
-            LOGGER.info("Closure cascade: the previous cycle left {} entities with a stale closure (limit {})",
-                    previouslySkipped, limit);
+        long previouslyDeferred = deferred.getAndSet(0);
+        if (previouslyDeferred > 0) {
+            LOGGER.info("Closure cascade: the previous cycle queued {} entities in the closure backlog (limit {})",
+                    previouslyDeferred, limit);
         }
         used.set(0);
         reported.set(false);
@@ -76,7 +79,7 @@ public class CascadeBudget {
     }
 
     /**
-     * Grants the first candidates the budget still allows.
+     * Grants the first candidates the budget still allows; the caller queues the others in the backlog.
      *
      * @param candidates the entities to update by cascade
      * @param reason what changed, for the log
@@ -91,15 +94,6 @@ public class CascadeBudget {
         return new ArrayList<>(candidates.subList(0, granted));
     }
 
-    /**
-     * Counts candidates refused without being listed, because the budget was exhausted before they were looked for.
-     *
-     * @param reason what changed, for the log
-     */
-    public void refuseUnknown(String reason) {
-        reportCap(0, reason);
-    }
-
     private int grant(int requested) {
         while (true) {
             int current = used.get();
@@ -111,12 +105,12 @@ public class CascadeBudget {
     }
 
     private void reportCap(int refused, String reason) {
-        skipped.addAndGet(refused);
+        deferred.addAndGet(refused);
         if (reported.compareAndSet(false, true)) {
-            LOGGER.warn("Closure cascade capped at {} entities this cycle: {} updates skipped and the next ones too ({})",
+            LOGGER.warn("Closure cascade capped at {} entities this cycle: {} updates queued in the closure backlog and the next ones too ({})",
                     limit, refused, reason);
         } else if (LOGGER.isDebugEnabled()) {
-            LOGGER.debug("Closure cascade capped: {} updates skipped ({})", refused, reason);
+            LOGGER.debug("Closure cascade capped: {} updates queued in the closure backlog ({})", refused, reason);
         }
     }
 }
