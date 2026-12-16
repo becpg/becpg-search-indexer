@@ -64,11 +64,12 @@ public final class NodePageQueryHint {
     }
 
     /**
-     * A page of nodes by id. Without a commit time filter (reindexByIds) MySQL must read alf_node in primary key
+     * A page of nodes ordered by id, from an id cursor or a commit time window (the first page of a window has no
+     * id cursor yet). Without a commit time filter (reindexByIds) MySQL must read alf_node in primary key
      * order; with one (continuous windows, reindexByDate) it must start from the transactions of the window through
      * the commit time index instead of walking the remaining node ids: 3.5 to 8.8 s became 51 ms on 3 M nodes.
      */
     static boolean isNodePage(String sql) {
-        return NODE_SELECT.matcher(sql).find() && sql.contains(ID_PAGING) && sql.contains(ID_RANGE);
+        return NODE_SELECT.matcher(sql).find() && sql.contains(ID_PAGING) && (sql.contains(ID_RANGE) || sql.contains(COMMIT_TIME));
     }
 }

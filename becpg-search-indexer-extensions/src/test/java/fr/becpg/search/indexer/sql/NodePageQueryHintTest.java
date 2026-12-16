@@ -67,6 +67,13 @@ class NodePageQueryHintTest {
     }
 
     @Test
+    void theFirstPageOfADateWindowStartsFromTheTransactionsToo() {
+        String firstPage = "select   an.*, at.commit_time_ms as timestamp from alf_node an where 1=1"
+                + " and at.commit_time_ms >= ? and at.commit_time_ms <= ? order by an.id limit 200 offset 0";
+        assertTrue(NodePageQueryHint.apply(firstPage).startsWith("select " + NodePageQueryHint.DATE_WINDOW_HINT));
+    }
+
+    @Test
     void otherStatementsAndHintedOnesAreLeftAlone() {
         String other = "select id from alf_qname where local_name = ?";
         assertSame(other, NodePageQueryHint.apply(other));
