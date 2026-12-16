@@ -75,7 +75,15 @@ call(OS, "PUT", f"/{INDEX}/_mapping", {"properties": {
     FIELD: knn_field(), FIELD + "_model": {"type": "keyword"}, FIELD + "_hash": {"type": "keyword", "index": False},
     FIELD + "_text": {"type": "keyword", "index": False}}})
 
-docs = list(scroll(OS, INDEX, {"bool": {"filter": [{"terms": {"TYPE": TYPES}}]}}))
+query = {"bool": {"filter": [{"terms": {"TYPE": TYPES}}]}}
+if os.environ.get("ONLY_USED") == "1":
+    # only the characteristics used by the raw materials (ingredient lists), not yet vectorised
+    used = set()
+    for hit in scroll(OS, INDEX, {"term": {"TYPE": "bcpg:rawMaterial"}}, source=["dl_ingList"]):
+        used.update(references(hit["_source"]))
+    query["bool"]["filter"].append({"ids": {"values": sorted(used)}})
+    query["bool"]["must_not"] = [{"exists": {"field": FIELD}}]
+docs = list(scroll(OS, INDEX, query))
 print(len(docs), "entities", file=sys.stderr)
 started, written, chars, empty = time.time(), 0, 0, 0
 for i in range(0, len(docs), BATCH):
