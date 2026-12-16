@@ -74,7 +74,10 @@ public class NodePageHintConfiguration {
             Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());
             int installed = 0;
             for (AlfrescoMetadataRepository repository : repositories) {
-                installed += install(repository, visited, 0);
+                int found = install(repository, visited, 0);
+                LOGGER.info("Metadata repository bean {}: hints installed on {} connector repository(ies)",
+                        repository.getClass().getName(), found);
+                installed += found;
             }
             LOGGER.info("MySQL node page hints installed on {} metadata repository(ies)", installed);
         };

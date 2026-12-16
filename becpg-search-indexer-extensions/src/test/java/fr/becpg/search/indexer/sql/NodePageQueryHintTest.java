@@ -62,8 +62,8 @@ class NodePageQueryHintTest {
     }
 
     @Test
-    void aPageFilteredOnTheCommitTimeIsLeftAlone() {
-        assertSame(BY_DATE, NodePageQueryHint.apply(BY_DATE));
+    void aPageFilteredOnTheCommitTimeStartsFromTheTransactions() {
+        assertTrue(NodePageQueryHint.apply(BY_DATE).startsWith("select " + NodePageQueryHint.DATE_WINDOW_HINT + "   an.*,"));
     }
 
     @Test
@@ -79,7 +79,7 @@ class NodePageQueryHintTest {
         HintingNamedParameterJdbcTemplate template = new HintingNamedParameterJdbcTemplate(mock(JdbcOperations.class));
 
         assertTrue(template.getParsedSql(BY_ID).toString().contains(NodePageQueryHint.HINT));
-        assertEquals(BY_DATE, template.getParsedSql(BY_DATE).toString());
+        assertTrue(template.getParsedSql(BY_DATE).toString().contains(NodePageQueryHint.DATE_WINDOW_HINT));
     }
 
     @Test
