@@ -171,7 +171,7 @@ the becpg-ai URL is the existing `beCPG.ai.serverUrl`.
 
 ## How to enable
 
-1. **OpenSearch with the k-NN plugin.** The low-memory image `becpg/poc/opensearch-slim` removes every plugin: the
+1. **OpenSearch with the k-NN plugin.** The low-memory image `becpg/images/opensearch-slim` removes every plugin: the
    vectors cannot be used with it (the worker logs one ERROR and switches itself off). Build it with
    `--build-arg KEEP_PLUGINS=opensearch-knn` (tag `<version>-knn`): idle, with a 512 MB heap, it takes the same memory as
    the plugin-less image (751 against 749 MiB on bench-host); the graphs then take the native memory of the sizing below.
