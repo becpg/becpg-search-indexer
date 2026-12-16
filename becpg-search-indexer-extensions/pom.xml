@@ -29,4 +29,36 @@
       <scope>test</scope>
     </dependency>
   </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <!-- beCPG code: beCPG copyright under the LGPL v3, not the Alfresco header of the inherited modules -->
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>license-maven-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>check-licenses</id>
+            <configuration>
+              <organizationName>beCPG</organizationName>
+              <licenseName>lgpl_v3</licenseName>
+              <licenseResolver combine.self="override" />
+            </configuration>
+          </execution>
+        </executions>
+        <configuration>
+          <organizationName>beCPG</organizationName>
+          <licenseName>lgpl_v3</licenseName>
+          <inceptionYear>2026</inceptionYear>
+          <addJavaLicenseAfterPackage>false</addJavaLicenseAfterPackage>
+          <roots>
+            <root>src</root>
+          </roots>
+          <includes>
+            <include>**/*.java</include>
+          </includes>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
 </project>
