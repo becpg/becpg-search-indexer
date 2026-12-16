@@ -21,7 +21,9 @@ fail() { printf 'FAIL %s\n' "$*"; exit 1; }
 wait_status() {
     local wanted="$1" nodes="$2"
     for _ in $(seq 1 60); do
-        if api "${URL}/_cluster/health?wait_for_status=${wanted}&wait_for_nodes=${nodes}&timeout=5s" 2>/dev/null | grep -q "\"status\":\"${wanted}\""; then
+        # wait_for_status=yellow is also met by green.
+        if api "${URL}/_cluster/health?wait_for_status=${wanted}&wait_for_nodes=${nodes}&timeout=5s" 2>/dev/null \
+            | grep -qE "\"status\":\"(${wanted}|green)\""; then
             return 0
         fi
         sleep 5
@@ -57,7 +59,7 @@ pass "template auto_expand_replicas 0-1: one primary and one replica on two node
 
 docker compose -p "${PROJECT}" stop becpg-opensearch-2 >/dev/null
 sleep 10
-wait_status yellow 2 || wait_status green 2 || fail "cluster lost with one node down"
+wait_status yellow 2 || fail "cluster lost with one node down"
 [[ "$(api "${URL}/becpg-bench/_count" | grep -o '"count":[0-9]*')" == '"count":1' ]] || fail "document not readable with one node down"
 pass "one node down: cluster manager elected among two, data still readable"
 docker compose -p "${PROJECT}" start becpg-opensearch-2 >/dev/null
