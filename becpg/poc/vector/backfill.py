@@ -20,10 +20,10 @@ OS = os.environ.get("OS_URL", "http://localhost:9204")
 EMBED = os.environ.get("EMBED_URL", "http://localhost:8097/internal/ai/embed")
 TOKEN = os.environ.get("EMBED_TOKEN", "poc-token")
 INDEX = "becpg"
-VARIANT = sys.argv[1]
+VARIANT = sys.argv[1] if len(sys.argv) > 1 and __name__ == "__main__" else "rich"
 TYPES = (sys.argv[2] if len(sys.argv) > 2 else "bcpg:rawMaterial,bcpg:finishedProduct,bcpg:semiFinishedProduct,"
          "bcpg:packagingMaterial,bcpg:supplier").split(",")
-FIELD = {"base": "emb_base", "rich": "emb"}[VARIANT]
+FIELD = {"base": "emb_base", "rich": "emb"}.get(VARIANT, "emb")
 BATCH = 32
 
 
@@ -71,48 +71,53 @@ def resolve_targets(sources):
     return targets
 
 
-call(OS, "PUT", f"/{INDEX}/_mapping", {"properties": {
-    FIELD: knn_field(), FIELD + "_model": {"type": "keyword"}, FIELD + "_hash": {"type": "keyword", "index": False},
-    FIELD + "_text": {"type": "keyword", "index": False}}})
+def main():
+    call(OS, "PUT", f"/{INDEX}/_mapping", {"properties": {
+        FIELD: knn_field(), FIELD + "_model": {"type": "keyword"}, FIELD + "_hash": {"type": "keyword", "index": False},
+        FIELD + "_text": {"type": "keyword", "index": False}}})
 
-query = {"bool": {"filter": [{"terms": {"TYPE": TYPES}}]}}
-if os.environ.get("ONLY_USED") == "1":
-    # only the characteristics used by the raw materials (ingredient lists), not yet vectorised
-    used = set()
-    for hit in scroll(OS, INDEX, {"term": {"TYPE": "bcpg:rawMaterial"}}, source=["dl_ingList"]):
-        used.update(references(hit["_source"]))
-    query["bool"]["filter"].append({"ids": {"values": sorted(used)}})
-    query["bool"]["must_not"] = [{"exists": {"field": FIELD}}]
-docs = list(scroll(OS, INDEX, query))
-print(len(docs), "entities", file=sys.stderr)
-started, written, chars, empty = time.time(), 0, 0, 0
-for i in range(0, len(docs), BATCH):
-    chunk = docs[i:i + BATCH]
-    sources = [d["_source"] for d in chunk]
-    targets = resolve_targets(sources) if VARIANT == "rich" else {}
-    pending = []
-    for d in chunk:
-        text = rich_text(d["_source"], targets) if VARIANT == "rich" else base_text(d["_source"])
-        if text:
-            pending.append((d["_id"], text))
-        else:
-            empty += 1
-    if not pending:
-        continue
-    answer = embed([t for _, t in pending])
-    lines = []
-    for (doc_id, text), vector in zip(pending, answer["vectors"]):
-        unit = normalise(vector)
-        if unit is None:
+    query = {"bool": {"filter": [{"terms": {"TYPE": TYPES}}]}}
+    if os.environ.get("ONLY_USED") == "1":
+        # only the characteristics used by the raw materials (ingredient lists), not yet vectorised
+        used = set()
+        for hit in scroll(OS, INDEX, {"term": {"TYPE": "bcpg:rawMaterial"}}, source=["dl_ingList"]):
+            used.update(references(hit["_source"]))
+        query["bool"]["filter"].append({"ids": {"values": sorted(used)}})
+        query["bool"]["must_not"] = [{"exists": {"field": FIELD}}]
+    docs = list(scroll(OS, INDEX, query))
+    print(len(docs), "entities", file=sys.stderr)
+    started, written, chars, empty = time.time(), 0, 0, 0
+    for i in range(0, len(docs), BATCH):
+        chunk = docs[i:i + BATCH]
+        sources = [d["_source"] for d in chunk]
+        targets = resolve_targets(sources) if VARIANT == "rich" else {}
+        pending = []
+        for d in chunk:
+            text = rich_text(d["_source"], targets) if VARIANT == "rich" else base_text(d["_source"])
+            if text:
+                pending.append((d["_id"], text))
+            else:
+                empty += 1
+        if not pending:
             continue
-        lines.append(json.dumps({"update": {"_index": INDEX, "_id": doc_id}}))
-        lines.append(json.dumps({"doc": {FIELD: unit, FIELD + "_model": answer["model"],
-                                         FIELD + "_hash": hashlib.sha256(text.encode()).hexdigest(), FIELD + "_text": text}}))
-        chars += len(text)
-    res = call(OS, "POST", "/_bulk", "\n".join(lines) + "\n", ndjson=True)
-    assert not res["errors"]
-    written += len(lines) // 2
-elapsed = time.time() - started
-call(OS, "POST", f"/{INDEX}/_refresh")
-print(json.dumps({"variant": VARIANT, "written": written, "empty": empty, "seconds": round(elapsed, 1),
-                  "per_second": round(written / elapsed, 1), "avg_chars": round(chars / max(written, 1))}))
+        answer = embed([t for _, t in pending])
+        lines = []
+        for (doc_id, text), vector in zip(pending, answer["vectors"]):
+            unit = normalise(vector)
+            if unit is None:
+                continue
+            lines.append(json.dumps({"update": {"_index": INDEX, "_id": doc_id}}))
+            lines.append(json.dumps({"doc": {FIELD: unit, FIELD + "_model": answer["model"],
+                                             FIELD + "_hash": hashlib.sha256(text.encode()).hexdigest(), FIELD + "_text": text}}))
+            chars += len(text)
+        res = call(OS, "POST", "/_bulk", "\n".join(lines) + "\n", ndjson=True)
+        assert not res["errors"]
+        written += len(lines) // 2
+    elapsed = time.time() - started
+    call(OS, "POST", f"/{INDEX}/_refresh")
+    print(json.dumps({"variant": VARIANT, "written": written, "empty": empty, "seconds": round(elapsed, 1),
+                      "per_second": round(written / elapsed, 1), "avg_chars": round(chars / max(written, 1))}))
+
+
+if __name__ == "__main__":
+    main()
