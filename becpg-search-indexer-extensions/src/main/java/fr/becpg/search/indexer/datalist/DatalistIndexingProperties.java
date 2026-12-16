@@ -25,6 +25,10 @@
  */
 package fr.becpg.search.indexer.datalist;
 
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -49,6 +53,15 @@ public class DatalistIndexingProperties {
     private int updateBatchSize = DEFAULT_UPDATE_BATCH_SIZE;
     private int maxLinesPerEntity = DEFAULT_MAX_LINES_PER_ENTITY;
     private long identityCheckIntervalMs = DEFAULT_IDENTITY_CHECK_INTERVAL_MS;
+    private boolean fromRepository = true;
+    private List<String> roots = new ArrayList<>(List.of("bcpg:productListItem", "pjt:projectListItem",
+            "ecm:changeOrderListItem", "qa:qualityListItem", "survey:surveyList", "bcpg:regulatoryScoreList"));
+    private List<String> excludedTypes = new ArrayList<>(List.of("bcpg:reqCtrlList", "bp:pubChannelList",
+            "bcpg:productSpecCompatibilityList", "bcpg:labelingRuleList", "bcpg:dynamicCharactList", "ecm:calculatedCharactList",
+            "ecm:wUsedList", "bcpg:notificationRuleList", "pjt:budgetList", "pjt:invoiceList", "pjt:logTimeList"));
+    private List<String> includedTypes = new ArrayList<>();
+    private Duration repositoryWait = Duration.ofMinutes(3);
+    private Duration repositoryRetryInterval = Duration.ofSeconds(15);
 
     /**
      * @return whether the data lists are nested on the entity documents
@@ -146,5 +159,92 @@ public class DatalistIndexingProperties {
      */
     public void setIdentityCheckIntervalMs(long identityCheckIntervalMs) {
         this.identityCheckIntervalMs = identityCheckIntervalMs;
+    }
+
+    /**
+     * @return whether the nested types are built from the content models of the repository (the fields file is then the
+     *         fallback when the repository does not answer); {@code false}: the fields file only
+     */
+    public boolean isFromRepository() {
+        return fromRepository;
+    }
+
+    /**
+     * @param fromRepository whether the nested types are built from the repository models
+     */
+    public void setFromRepository(boolean fromRepository) {
+        this.fromRepository = fromRepository;
+    }
+
+    /**
+     * @return the types that are, with their subtypes, the data list lines of an entity, as prefixed names (the roots of
+     *         the {@code typesToExcludeFromSearch} of the repository); a client list type outside them goes to
+     *         {@link #getIncludedTypes()}
+     */
+    public List<String> getRoots() {
+        return roots;
+    }
+
+    /**
+     * @param roots the types whose subtypes are nested
+     */
+    public void setRoots(List<String> roots) {
+        this.roots = roots;
+    }
+
+    /**
+     * @return the list types never nested, with their subtypes: volatile or technical lists
+     */
+    public List<String> getExcludedTypes() {
+        return excludedTypes;
+    }
+
+    /**
+     * @param excludedTypes the list types never nested
+     */
+    public void setExcludedTypes(List<String> excludedTypes) {
+        this.excludedTypes = excludedTypes;
+    }
+
+    /**
+     * @return the list types nested even outside the roots
+     */
+    public List<String> getIncludedTypes() {
+        return includedTypes;
+    }
+
+    /**
+     * @param includedTypes the list types nested even outside the roots
+     */
+    public void setIncludedTypes(List<String> includedTypes) {
+        this.includedTypes = includedTypes;
+    }
+
+    /**
+     * @return how long the start waits for the repository models before falling back to the fields file
+     */
+    public Duration getRepositoryWait() {
+        return repositoryWait;
+    }
+
+    /**
+     * @param repositoryWait how long the start waits for the repository models
+     */
+    public void setRepositoryWait(Duration repositoryWait) {
+        this.repositoryWait = repositoryWait;
+    }
+
+    /**
+     * @return the pause between two reads of the repository models at start
+     */
+    public Duration getRepositoryRetryInterval() {
+        return repositoryRetryInterval;
+    }
+
+    /**
+     * @param repositoryRetryInterval the pause between two reads of the repository models at start
+     */
+    public void setRepositoryRetryInterval(Duration repositoryRetryInterval) {
+        this.repositoryRetryInterval = repositoryRetryInterval;
     }
 }

@@ -32,7 +32,7 @@ package fr.becpg.search.indexer.namespace;
  * @param type {@code NEW}, {@code CHANGED}, {@code REMOVED} or {@code UNCHANGED}
  * @param newChecksum the checksum of the current model, {@code null} when removed
  */
-record ModelDiff(String name, String type, Long newChecksum) {
+public record ModelDiff(String name, String type, Long newChecksum) {
 
     private static final String REMOVED = "REMOVED";
     private static final String UNCHANGED = "UNCHANGED";
@@ -40,14 +40,14 @@ record ModelDiff(String name, String type, Long newChecksum) {
     /**
      * @return whether the model must be read again
      */
-    boolean needsFetch() {
+    public boolean needsFetch() {
         return !REMOVED.equals(type) && !UNCHANGED.equals(type);
     }
 
     /**
      * @return whether the model no longer exists
      */
-    boolean isRemoved() {
+    public boolean isRemoved() {
         return REMOVED.equals(type);
     }
 }
