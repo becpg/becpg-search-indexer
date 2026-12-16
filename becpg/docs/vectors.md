@@ -33,6 +33,26 @@ One line per property that has a value, `<localName>: <values>`, in the configur
 | `bcpg:code`, `bcpg:erpCode` | identifiers: a query naming them lands close to the entity (the repository also puts an exact match first) |
 | `cm:description`, `bcpg:productComments` | free text describing the product or partner |
 
+Then the **labels** the document only holds as node references (`becpg.embedding.label-sources`), one line per
+source, read from the target documents of the same index (one `mget` per batch, a second one for the qualifier):
+
+| Source (default) | Line |
+|---|---|
+| `bcpg:productHierarchy1/label=family`, `bcpg:productHierarchy2/label=subfamily` | family and subfamily labels |
+| `bcpg:suppliers/label=suppliers`, `bcpg:geoOrigin/label=origin` | supplier names, origins |
+| `dl_ingList/bcpg:ingListIng/label=ingredients/sort=bcpg:ingListQtyPerc` | ingredients, largest quantity first, each with its technological function (`bcpg:ingTypeV2` of the ingredient, `label-qualifier-field`) and the start of its description (`label-description-field`, 160 characters) |
+| `dl_labelClaimList/bcpg:lclLabelClaim/label=claims/when=bcpg:lclClaimValue=true` | claims held |
+
+followed by a `functions:` line with the distinct functions. A target label is the first of `label-fields`
+(`bcpg:legalName`, `bcpg:charactName`, `bcpg:lkvValue`, `bcpg:lvValue`, `cm:title`, `cm:name`); at most `label-max-values`
+(15) labels per line. An empty `label-sources` vectorises the text fields only.
+
+Why: on the dev copy (3 280 raw materials), 11.6 % have a description, 27.6 % a legal name and 4.6 % comments, so the
+text of most raw materials is a name and a code; 56 % have an ingredient list, and 90 % of the 28 657 ingredients carry
+a function (thickener, emulsifier, preservative...). The enriched text averages 159 characters against 85. The
+fingerprint covers the whole text, so a renamed ingredient or hierarchy value reaches the vector of an entity at its
+next change or at the next backfill, not before.
+
 Multilingual properties are read as the upstream indexer stores them (one value, by locale priority). Associations and
 list values are not in the text: the document holds node references, not labels. Values are read from the document the
 upstream writers just indexed (one `mget`), never from the database.
@@ -126,8 +146,11 @@ the becpg-ai URL is the existing `beCPG.ai.serverUrl`.
    ```
 3. **becpg-ai**: set `ai.internal.auth.token` (a long random secret) and check that the embedding model has a provider
    key; give the same token to the indexer (`becpg.embedding.ai-token`) with `becpg.embedding.ai-url`.
-4. Indexer: `becpg.embedding.enabled=true`. Existing entities get their vector when they change; for a full backfill run
-   a reindex (the fingerprint makes a second pass free).
+4. Indexer: `becpg.embedding.enabled=true`. Existing entities get their vector when they change; to give one to every
+   entity without a reindex, run the admin action `embed-backfill` (`POST /becpg/api/v1/actions`
+   `{"action": "embed-backfill"}`, admin role): it pages through the documents of the entity types and queues them,
+   waiting for room instead of dropping; the fingerprint makes a second run cost one read per entity and no becpg-ai
+   call. One run at a time (409 while one runs), 501 when the vectors are disabled.
 5. Repository: `becpg.search.hybrid.enabled=true` (Elasticsearch subsystem only; ignored on Solr).
 6. Measure with `becpg/poc/recall-bench.py` (lexical, knn, hybrid recall@k on a queries file) before switching on in
    production.
@@ -145,6 +168,30 @@ left to the JVM by default). Estimate: `1.1 × (bytes per component × dimension
 becpg-ai: one request per 32 changed entities; a full backfill of 100 000 entities is about 3 100 requests and, with
 about 60 tokens per text, 6 million embedding tokens. These calls are not metered per user in becpg-ai (no user call
 owns them).
+
+## Dev copy POC (December 2026)
+
+`becpg/poc/vector/` (README there): OpenSearch 2.19.1 with opensearch-knn, Ollama `embeddinggemma` (768 dimensions, CPU,
+no data leaves the host) behind a stand-in of `/internal/ai/embed`, the entity and characteristic documents of the
+dev copy, the two texts above and the four ranking modes. Measured on bench-host (16 cores, 6 given to Ollama):
+
+| | |
+|---|---|
+| Vectors, 3 280 raw materials | 18 texts/s (L7 text, 85 characters), 13.5 texts/s (enriched, 159 characters) |
+| Query | embedding 85 ms (CPU), filtered k-NN 5 to 25 ms, lexical 20 to 25 ms |
+
+What it showed:
+
+- k-NN wins where the words differ: another language (`Süßungsmittel` finds the sugars, lexical finds nothing), a
+  typo, a near synonym (`source de protéines végétales`: pea and wheat proteins, lexical: spring water).
+- The enriched text finds raw materials by the function of their ingredients (`émulsifiant`: an E471 named by its code).
+- A subjective query (`plus onctueux`) fails in every mode: the pectins and thickeners rank 150 to 500. Entities whose
+  text says nothing (`Essai`, `Raw material 1`) are close to every query, and the fusion brings them into the
+  lexical results. Rewritten by an agent into functions and ingredients (`épaississant gélifiant texturant : pectine,
+  amidon, gomme xanthane...`), the hybrid ranking is right. The reasoning belongs to the LLM (Chef, MCP client), the
+  index brings the recall.
+- Duplicates: 734 pairs of raw materials above a cosine of 0.95, mostly copies, versions and supplier variants:
+  candidates to review, not a decision.
 
 ## Limits
 

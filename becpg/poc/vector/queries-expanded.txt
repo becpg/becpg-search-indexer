@@ -1,0 +1,5 @@
+# The subjective queries of queries.txt rewritten as an agent (Chef AI, an MCP client) would before calling
+# searchRepository: the effect translated into technological functions and typical ingredients.
+épaississant gélifiant texturant : pectine, amidon, gomme xanthane, gélatine, agar, crème, matière grasse
+édulcorant ou ingrédient sucrant : sucre, sirop de glucose, miel, polyols ; émollient adoucissant pour un cosmétique
+épaississant d'origine naturelle : pectine, amidon, gomme guar, gomme xanthane, caroube, agar

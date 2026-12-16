@@ -1,0 +1,68 @@
+# Vector search POC (L7): OpenSearch with the opensearch-knn plugin, a local embedding model and a stand-in of the
+# becpg-ai embedding endpoint, next to the dev copy (becpg_devcopy) without touching it. No data leaves the host:
+# the model runs in Ollama, on the CPU.
+#
+#   docker compose -f docker-compose.vector.yml up -d
+#   ./copy-entities.py     copies the entity documents of the dev copy index into this cluster (index.knn: true)
+#   ./backfill.py          computes the vectors with the indexer text contract and writes emb/emb_model/emb_hash
+#   ./compare.py           runs the queries of queries.txt in lexical, k-NN and hybrid modes
+name: becpg_vec
+
+volumes:
+  vec_opensearch_data:
+  vec_ollama_models:
+
+services:
+  # Standard image: the slim one of the dev copy has no opensearch-knn. 1 GB heap like the dev copy; the k-NN graph
+  # is off-heap (native memory, knn.memory.circuit_breaker.limit), hence the 2.5 GB limit.
+  opensearch:
+    image: opensearchproject/opensearch:2.19.1
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g"
+      knn.memory.circuit_breaker.limit: "40%"
+    mem_limit: 2560m
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    ports:
+      - "127.0.0.1:9204:9200"
+    volumes:
+      - vec_opensearch_data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # Local embedding model (embeddinggemma, 768 dimensions, multilingual), CPU only.
+  ollama:
+    image: ollama/ollama:0.12.6
+    environment:
+      OLLAMA_KEEP_ALIVE: "24h"
+      OLLAMA_NUM_PARALLEL: "2"
+    mem_limit: 3g
+    cpus: 6
+    ports:
+      - "127.0.0.1:11435:11434"
+    volumes:
+      - vec_ollama_models:/root/.ollama
+
+  # Same contract as POST /internal/ai/embed of becpg-ai (feature/35261-embed), backed by Ollama.
+  embed:
+    image: python:3.12-alpine
+    command: ["python", "-I", "/app/embed-shim.py"]
+    environment:
+      OLLAMA_URL: http://ollama:11434
+      EMBED_MODEL: ${EMBED_MODEL:-embeddinggemma}
+      EMBED_TOKEN: ${EMBED_TOKEN:-poc-token}
+    volumes:
+      - ./embed-shim.py:/app/embed-shim.py:ro
+    ports:
+      - "127.0.0.1:8097:8080"
+    depends_on:
+      - ollama
