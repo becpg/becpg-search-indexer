@@ -84,6 +84,15 @@ public class EmbeddingTextBuilder {
      * @return the consolidated text, empty when no configured property has a value
      */
     public String buildText(Map<String, List<String>> values) {
+        return buildText(values, null);
+    }
+
+    /**
+     * @param values the values of the document, by encoded index field
+     * @param extraLines lines added after the text fields (labels of associations and data lists), or {@code null}
+     * @return the consolidated text, empty when no configured property has a value and there is no extra line
+     */
+    public String buildText(Map<String, List<String>> values, String extraLines) {
         StringBuilder text = new StringBuilder();
         for (TextField field : fields) {
             List<String> fieldValues = nonBlank(values.get(field.indexField()));
@@ -91,6 +100,9 @@ public class EmbeddingTextBuilder {
                 text.append(field.label()).append(LABEL_SEPARATOR).append(String.join(VALUE_SEPARATOR, fieldValues))
                         .append(LINE_SEPARATOR);
             }
+        }
+        if (extraLines != null && !extraLines.isBlank()) {
+            text.append(extraLines.strip());
         }
         String consolidated = text.toString().strip();
         return consolidated.length() > maxLength ? consolidated.substring(0, maxLength) : consolidated;

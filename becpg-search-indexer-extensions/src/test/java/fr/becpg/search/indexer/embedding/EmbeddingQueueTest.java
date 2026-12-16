@@ -65,4 +65,33 @@ class EmbeddingQueueTest {
         assertThat(queue.offer(List.of("b"))).isEqualTo(1);
         assertThat(queue.size()).isZero();
     }
+
+    @Test
+    void backfillOfferWaitsForRoomInsteadOfLeavingDocumentsOut() throws Exception {
+        EmbeddingQueue queue = new EmbeddingQueue(1, 0);
+        queue.offer(List.of("a"));
+        Thread consumer = new Thread(() -> {
+            try {
+                Thread.sleep(50);
+                queue.poll(1, 0);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        consumer.start();
+
+        int left = queue.offerWaiting(List.of("b"));
+
+        consumer.join();
+        assertThat(left).isZero();
+        assertThat(queue.poll(1, 0)).containsExactly("b");
+    }
+
+    @Test
+    void backfillOfferLeavesEverythingOutOnceDisabled() throws InterruptedException {
+        EmbeddingQueue queue = new EmbeddingQueue(1, 0);
+        queue.disable();
+
+        assertThat(queue.offerWaiting(List.of("a", "b"))).isEqualTo(2);
+    }
 }

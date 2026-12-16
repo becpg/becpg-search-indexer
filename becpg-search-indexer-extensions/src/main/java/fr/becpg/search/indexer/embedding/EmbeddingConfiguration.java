@@ -28,6 +28,7 @@ package fr.becpg.search.indexer.embedding;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.LinkedHashSet;
+import java.util.List;
 
 import org.opensearch.client.opensearch.OpenSearchClient;
 import org.slf4j.Logger;
@@ -106,9 +107,36 @@ public class EmbeddingConfiguration {
         EmbeddingClient client = new HttpEmbeddingClient(HttpClient.newHttpClient(), properties.getAiUrl(), properties.getAiToken(),
                 Duration.ofMillis(properties.getRequestTimeoutMs()));
         EmbeddingTextBuilder textBuilder = new EmbeddingTextBuilder(properties.getTextFields(), properties.getMaxTextLength());
-        LOGGER.info("Entity vectors: {} dimensions from {}, types {}", properties.getDimension(), properties.getAiUrl(),
-                properties.getEntityTypes());
-        return new EmbeddingProcessor(new EmbeddingProcessor.Parts(gateway, registrar, client, textBuilder, properties.getDimension()));
+        EntityLabelEnricher enricher = labelEnricher(new OpenSearchLabelSourceGateway(openSearchClient), properties);
+        LOGGER.info("Entity vectors: {} dimensions from {}, types {}, label sources {}", properties.getDimension(),
+                properties.getAiUrl(), properties.getEntityTypes(), properties.getLabelSources());
+        return new EmbeddingProcessor(new EmbeddingProcessor.Parts(gateway, registrar, client, textBuilder, properties.getDimension(),
+                enricher));
+    }
+
+    /**
+     * @param becpgEmbeddingQueue the embedding queue
+     * @param openSearchClient the upstream search engine client
+     * @param elasticsearchProperties the upstream index settings
+     * @param properties the embedding settings
+     * @return the backfill of the entities indexed before the vectors were enabled
+     */
+    @Bean
+    public EmbeddingBackfill becpgEmbeddingBackfill(EmbeddingQueue becpgEmbeddingQueue, OpenSearchClient openSearchClient,
+            ElasticsearchProperties elasticsearchProperties, EmbeddingProperties properties) {
+        return new EmbeddingBackfill(new OpenSearchLabelSourceGateway(openSearchClient), becpgEmbeddingQueue,
+                elasticsearchProperties::getIndexName, properties.getEntityTypes());
+    }
+
+    private static EntityLabelEnricher labelEnricher(LabelSourceGateway gateway, EmbeddingProperties properties) {
+        if (properties.getLabelSources() == null || properties.getLabelSources().isEmpty()) {
+            return null;
+        }
+        List<LabelSource> sources = properties.getLabelSources().stream().filter(spec -> !spec.isBlank()).map(LabelSource::parse)
+                .toList();
+        return new EntityLabelEnricher(gateway, new EntityLabelEnricher.Settings(sources, properties.getLabelFields(),
+                properties.getLabelQualifierField(), properties.getLabelDescriptionField(), properties.getLabelMaxValues(),
+                properties.getLabelMaxDescriptionLength()));
     }
 
     /**

@@ -54,6 +54,8 @@ public class EmbeddingProperties {
     private static final int DEFAULT_HNSW_EF_CONSTRUCTION = 128;
     private static final String DEFAULT_ENCODER = "fp16";
     private static final long DEFAULT_IDENTITY_CHECK_INTERVAL_MS = 60_000;
+    private static final int DEFAULT_LABEL_MAX_VALUES = 15;
+    private static final int DEFAULT_LABEL_MAX_DESCRIPTION_LENGTH = 160;
 
     private boolean enabled;
     private String aiUrl = "";
@@ -64,6 +66,16 @@ public class EmbeddingProperties {
             "bcpg:resourceProduct", "bcpg:supplier", "bcpg:client", "bcpg:productSpecification"));
     private List<String> textFields = new ArrayList<>(List.of("cm:name", "cm:title", "bcpg:legalName",
             "bcpg:pluralLegalName", "bcpg:code", "bcpg:erpCode", "cm:description", "bcpg:productComments"));
+    private List<String> labelSources = new ArrayList<>(List.of("bcpg:productHierarchy1/label=family",
+            "bcpg:productHierarchy2/label=subfamily", "bcpg:suppliers/label=suppliers", "bcpg:geoOrigin/label=origin",
+            "dl_ingList/bcpg:ingListIng/label=ingredients/sort=bcpg:ingListQtyPerc",
+            "dl_labelClaimList/bcpg:lclLabelClaim/label=claims/when=bcpg:lclClaimValue=true"));
+    private List<String> labelFields = new ArrayList<>(List.of("bcpg:legalName", "bcpg:charactName", "bcpg:lkvValue",
+            "bcpg:lvValue", "cm:title", "cm:name"));
+    private String labelQualifierField = "bcpg:ingTypeV2";
+    private String labelDescriptionField = "cm:description";
+    private int labelMaxValues = DEFAULT_LABEL_MAX_VALUES;
+    private int labelMaxDescriptionLength = DEFAULT_LABEL_MAX_DESCRIPTION_LENGTH;
     private int batchSize = DEFAULT_BATCH_SIZE;
     private int queueCapacity = DEFAULT_QUEUE_CAPACITY;
     private long offerTimeoutMs = DEFAULT_OFFER_TIMEOUT_MS;
@@ -160,6 +172,91 @@ public class EmbeddingProperties {
      */
     public void setTextFields(List<String> textFields) {
         this.textFields = textFields;
+    }
+
+    /**
+     * @return the associations and data list associations whose target labels are added to the text, see {@link LabelSource};
+     *         empty to vectorise the text fields only
+     */
+    public List<String> getLabelSources() {
+        return labelSources;
+    }
+
+    /**
+     * @param labelSources the label sources
+     */
+    public void setLabelSources(List<String> labelSources) {
+        this.labelSources = labelSources;
+    }
+
+    /**
+     * @return the properties of a target holding its label, the first one with a value wins
+     */
+    public List<String> getLabelFields() {
+        return labelFields;
+    }
+
+    /**
+     * @param labelFields the label properties of a target
+     */
+    public void setLabelFields(List<String> labelFields) {
+        this.labelFields = labelFields;
+    }
+
+    /**
+     * @return the association of a target whose label qualifies it (the function of an ingredient), empty for none
+     */
+    public String getLabelQualifierField() {
+        return labelQualifierField;
+    }
+
+    /**
+     * @param labelQualifierField the qualifier association of a target
+     */
+    public void setLabelQualifierField(String labelQualifierField) {
+        this.labelQualifierField = labelQualifierField;
+    }
+
+    /**
+     * @return the property describing a target, added after its label, empty for none
+     */
+    public String getLabelDescriptionField() {
+        return labelDescriptionField;
+    }
+
+    /**
+     * @param labelDescriptionField the description property of a target
+     */
+    public void setLabelDescriptionField(String labelDescriptionField) {
+        this.labelDescriptionField = labelDescriptionField;
+    }
+
+    /**
+     * @return the maximum number of labels per line
+     */
+    public int getLabelMaxValues() {
+        return labelMaxValues;
+    }
+
+    /**
+     * @param labelMaxValues the maximum number of labels per line
+     */
+    public void setLabelMaxValues(int labelMaxValues) {
+        this.labelMaxValues = labelMaxValues;
+    }
+
+    /**
+     * @return the maximum number of characters of a target description
+     */
+    public int getLabelMaxDescriptionLength() {
+        return labelMaxDescriptionLength;
+    }
+
+    /**
+     * @param labelMaxDescriptionLength the maximum number of characters of a target description
+     */
+    public void setLabelMaxDescriptionLength(int labelMaxDescriptionLength) {
+        this.labelMaxDescriptionLength = labelMaxDescriptionLength;
     }
 
     /**

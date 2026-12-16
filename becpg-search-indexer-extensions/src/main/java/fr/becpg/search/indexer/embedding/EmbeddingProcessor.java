@@ -75,9 +75,24 @@ public class EmbeddingProcessor {
      * @param client the becpg-ai client
      * @param textBuilder builds the text of an entity
      * @param dimension the dimension of the mapped vector field
+     * @param enricher adds the labels of the associations and data lists, {@code null} for the text fields only
      */
     public record Parts(EntityDocumentGateway gateway, EntityMappingRegistrar registrar, EmbeddingClient client,
-            EmbeddingTextBuilder textBuilder, int dimension) {
+            EmbeddingTextBuilder textBuilder, int dimension, EntityLabelEnricher enricher) {
+
+        /**
+         * Parts without label enrichment.
+         *
+         * @param gateway the search engine calls
+         * @param registrar maps the vector fields once per concrete index
+         * @param client the becpg-ai client
+         * @param textBuilder builds the text of an entity
+         * @param dimension the dimension of the mapped vector field
+         */
+        public Parts(EntityDocumentGateway gateway, EntityMappingRegistrar registrar, EmbeddingClient client,
+                EmbeddingTextBuilder textBuilder, int dimension) {
+            this(gateway, registrar, client, textBuilder, dimension, null);
+        }
     }
 
     /**
@@ -95,7 +110,8 @@ public class EmbeddingProcessor {
             throw new KnnUnavailableException("Index " + index + " refused the mapping of the vector fields");
         }
         Map<String, Map<String, List<String>>> sources = parts.gateway().readKeywordFields(index, documentIds, readFields);
-        List<PendingText> pending = selectPending(sources);
+        Map<String, String> labels = parts.enricher() == null ? Map.of() : parts.enricher().enrich(index, sources.keySet());
+        List<PendingText> pending = selectPending(sources, labels);
         if (pending.isEmpty()) {
             return 0;
         }
@@ -112,12 +128,13 @@ public class EmbeddingProcessor {
 
     /**
      * @param sources the values read, by document found
+     * @param labels the label lines of the documents that have some
      * @return the documents that need a new vector, with their text and fingerprint
      */
-    List<PendingText> selectPending(Map<String, Map<String, List<String>>> sources) {
+    List<PendingText> selectPending(Map<String, Map<String, List<String>>> sources, Map<String, String> labels) {
         List<PendingText> pending = new ArrayList<>();
         for (Map.Entry<String, Map<String, List<String>>> source : sources.entrySet()) {
-            String text = parts.textBuilder().buildText(source.getValue());
+            String text = parts.textBuilder().buildText(source.getValue(), labels.get(source.getKey()));
             if (text.isEmpty()) {
                 continue;
             }
