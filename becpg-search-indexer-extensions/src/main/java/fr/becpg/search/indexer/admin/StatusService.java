@@ -43,7 +43,7 @@ import fr.becpg.search.indexer.acl.AclTrackingStatus;
  * <p>
  * Only one thread collects at a time, outside any monitor: while it does, the other callers get the previous snapshot (only the very first callers wait), and {@link #lastKnownLagSeconds()} never blocks, so a slow probe cannot stall the await scheduler or the servlet threads.
  * <p>
- * The ACL change tracker is part of the status: its lag is reported as {@code aclBacklog}, and a tracker that fails or stopped turns a running state into {@code failing}. The entity documents waiting for their vector are reported as {@code embeddingBacklog}.
+ * The ACL change tracker is part of the status: its lag is reported as {@code aclBacklog}, and a tracker that fails or stopped turns a running state into {@code failing}. The entity documents waiting for their vector are reported as {@code embeddingBacklog}, the entities waiting in the closure backlog as {@code closureBacklog}.
  */
 public class StatusService {
 
@@ -59,6 +59,7 @@ public class StatusService {
     private static final String SOURCE_SCHEDULER = "scheduler";
     private static final String SOURCE_ACL = "acl tracker";
     private static final String SOURCE_EMBEDDING = "embedding worker";
+    private static final String SOURCE_CLOSURES = "closure backlog";
     private static final String SOURCE_SEPARATOR = ": ";
     private static final String UNAVAILABLE = "unavailable (";
     private static final String UNAVAILABLE_END = ")";
@@ -150,6 +151,7 @@ public class StatusService {
         readState(metrics);
         readAclTracker(metrics, now);
         readEmbeddingBacklog(metrics);
+        readClosureBacklog(metrics);
         recordLag(metrics, now);
         return StatusAssembler.assemble(properties.getInstanceId(), metrics, now);
     }
@@ -209,6 +211,10 @@ public class StatusService {
 
     private void readEmbeddingBacklog(InstanceMetrics metrics) {
         attempt(SOURCE_EMBEDDING, () -> boxed(sources.embedding().backlog()), metrics).ifPresent(metrics::setEmbeddingBacklog);
+    }
+
+    private void readClosureBacklog(InstanceMetrics metrics) {
+        attempt(SOURCE_CLOSURES, () -> boxed(sources.closures().backlog()), metrics).ifPresent(metrics::setClosureBacklog);
     }
 
     /**

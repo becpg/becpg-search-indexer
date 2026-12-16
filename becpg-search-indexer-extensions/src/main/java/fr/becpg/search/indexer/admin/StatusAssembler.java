@@ -72,6 +72,7 @@ public final class StatusAssembler {
                 metrics.getEstimatedCatchUpSeconds(), lastCycle, metrics.getDeadLetterSize(),
                 metrics.getDeadLetterSize(), metrics.getNodesInIndex(), metrics.getStoreSizeBytes(),
                 gigabytesOf(metrics.getStoreSizeBytes()), metrics.getClusterHealth(), null, metrics.getAclLagSeconds(), metrics.getEmbeddingBacklog(),
+                metrics.getClosureBacklog(),
                 metrics.getAdminJob(), lastErrorOf(errors, lastCycle, metrics.getAdminJob()), errors);
     }
 

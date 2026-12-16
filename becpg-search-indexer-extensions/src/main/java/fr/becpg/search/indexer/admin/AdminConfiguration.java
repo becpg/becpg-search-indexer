@@ -34,6 +34,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import fr.becpg.search.indexer.acl.AclChangeTrackingService;
+import fr.becpg.search.indexer.closure.ClosureBacklogDrainer;
 import fr.becpg.search.indexer.embedding.EmbeddingBackfill;
 import fr.becpg.search.indexer.embedding.EmbeddingWorker;
 
@@ -171,6 +172,17 @@ public class AdminConfiguration {
     }
 
     /**
+     * Declares the {@link ClosureBacklogView} of the admin feature.
+     *
+     * @param closureBacklogDrainer the closure backlog drainer, absent when the closures are disabled
+     * @return the bean
+     */
+    @Bean
+    public ClosureBacklogView becpgClosureBacklogView(ObjectProvider<ClosureBacklogDrainer> closureBacklogDrainer) {
+        return ClosureBacklogView.of(closureBacklogDrainer.getIfAvailable());
+    }
+
+    /**
      * Declares the {@link StatusService} of the admin feature.
      *
      * @return the bean
@@ -190,9 +202,11 @@ public class AdminConfiguration {
     public StatusSources becpgStatusSources(WatermarkReader becpgWatermarkReader,
             SearchEngineProbe becpgSearchEngineProbe, RepositoryDatabaseProbe becpgRepositoryDatabaseProbe,
             UpstreamIndexerBridge becpgUpstreamIndexerBridge, AdminJobRunner becpgAdminJobRunner,
-            AclTrackerView becpgAclTrackerView, EmbeddingBacklogView becpgEmbeddingBacklogView) {
+            AclTrackerView becpgAclTrackerView, EmbeddingBacklogView becpgEmbeddingBacklogView,
+            ClosureBacklogView becpgClosureBacklogView) {
         return new StatusSources(becpgWatermarkReader, becpgSearchEngineProbe, becpgRepositoryDatabaseProbe,
-                becpgUpstreamIndexerBridge, becpgAdminJobRunner, becpgAclTrackerView, becpgEmbeddingBacklogView);
+                becpgUpstreamIndexerBridge, becpgAdminJobRunner, becpgAclTrackerView, becpgEmbeddingBacklogView,
+                becpgClosureBacklogView);
     }
 
     /**

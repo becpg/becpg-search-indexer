@@ -82,7 +82,7 @@
   }
 
   function backlogs(instance) {
-    return [instance.outboxBacklog, instance.aclBacklog, instance.embeddingBacklog]
+    return [instance.outboxBacklog, instance.aclBacklog, instance.embeddingBacklog, instance.closureBacklog]
       .map(function (value) { return value === null || value === undefined ? '-' : formatNumber(value); })
       .join(' / ');
   }

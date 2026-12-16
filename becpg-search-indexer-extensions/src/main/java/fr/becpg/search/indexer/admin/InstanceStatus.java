@@ -49,6 +49,7 @@ import java.util.List;
  * @param outboxBacklog reserved for the outbox track, {@code null} for now
  * @param aclBacklog seconds since the end of the last successful ACL tracker window, {@code null} without ACL tracker
  * @param embeddingBacklog the entity documents waiting for their vector, {@code null} without entity vectors
+ * @param closureBacklog the entities waiting in the closure backlog for this instance, {@code null} without closures; not part of the await, which never waits for a cascade
  * @param adminJob the last admin job, or {@code null}
  * @param lastError the most relevant error, or {@code null}
  * @param errors every probe that failed while collecting this status
@@ -57,6 +58,6 @@ public record InstanceStatus(String id, String state, String checkedAt, Long wat
         Long dbMaxCommitTimeEpochMs, Long lagSeconds, String searchLag, Long approxTransactionsRemaining,
         String approxTransactionsIndexingTimeRemaining, Long estimatedCatchUpSeconds, LastCycle lastCycle,
         Long deadLetterSize, Long errorNodes, Long nodesInIndex, Long storeSizeBytes, Double onDisk,
-        String clusterHealth, Long outboxBacklog, Long aclBacklog, Long embeddingBacklog, AdminJobState adminJob,
+        String clusterHealth, Long outboxBacklog, Long aclBacklog, Long embeddingBacklog, Long closureBacklog, AdminJobState adminJob,
         String lastError, List<String> errors) {
 }

@@ -185,6 +185,33 @@ class StatusServiceTest {
     }
 
     @Test
+    void reportsTheClosureBacklogOnlyWhenTheClosuresRun() {
+        AdminProperties properties = new AdminProperties();
+        properties.setInstanceId("inst1");
+        StatusService withClosures = new StatusService(properties, INDICES, new StatusSources(reader, searchEngine, database,
+                upstream, jobRunner, AclTrackerView.NONE, EmbeddingBacklogView.NONE, () -> OptionalLong.of(90_000L)), clock);
+
+        assertEquals(90_000L, withClosures.currentStatus().instances().get(0).closureBacklog());
+        assertNull(service.currentStatus().instances().get(0).closureBacklog());
+    }
+
+    @Test
+    void unreadableClosureBacklogIsAProbeError() {
+        AdminProperties properties = new AdminProperties();
+        properties.setInstanceId("inst1");
+        ClosureBacklogView failing = () -> {
+            throw new IOException("down");
+        };
+        StatusService withClosures = new StatusService(properties, INDICES, new StatusSources(reader, searchEngine, database,
+                upstream, jobRunner, AclTrackerView.NONE, EmbeddingBacklogView.NONE, failing), clock);
+
+        InstanceStatus status = withClosures.currentStatus().instances().get(0);
+
+        assertNull(status.closureBacklog());
+        assertEquals(List.of("closure backlog: unavailable (IOException)"), status.errors());
+    }
+
+    @Test
     void reportsPausingWhileTheLastWindowRuns() {
         when(scheduler.isRunning()).thenReturn(false);
         when(upstream.isWindowRunning()).thenReturn(true);

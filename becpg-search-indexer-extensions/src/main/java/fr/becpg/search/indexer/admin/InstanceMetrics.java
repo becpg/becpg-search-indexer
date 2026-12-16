@@ -41,6 +41,7 @@ public class InstanceMetrics {
     private AdminJobState adminJob;
     private Long aclLagSeconds;
     private Long embeddingBacklog;
+    private Long closureBacklog;
     private final List<String> errors = new ArrayList<>();
 
     public IndexerWatermark getWatermark() {
@@ -149,6 +150,20 @@ public class InstanceMetrics {
      */
     public void setEmbeddingBacklog(Long embeddingBacklog) {
         this.embeddingBacklog = embeddingBacklog;
+    }
+
+    /**
+     * @return the entities waiting in the closure backlog, {@code null} without closures
+     */
+    public Long getClosureBacklog() {
+        return closureBacklog;
+    }
+
+    /**
+     * @param closureBacklog the entities waiting in the closure backlog
+     */
+    public void setClosureBacklog(Long closureBacklog) {
+        this.closureBacklog = closureBacklog;
     }
 
     public List<String> getErrors() {

@@ -61,11 +61,15 @@ content index the repository creates; about 3 600 used on the dev copy before th
      (one `WITH RECURSIVE ... UNION DISTINCT` query for the where-used fields, one for collections and specifications);
   3. reads the previous where-used fields (one `mget`), writes the fields as `doc` partial updates (bulk, no script,
      the rest of the document is neither read nor sent);
-  4. cascade, within `becpg.closure.cascade-limit` entities per cycle (step run): ancestors at every level of the
-     entities whose where-used closure changed (recursive query upward) get their where-used fields recomputed; the
-     products listed by, assigned to, or still indexed as referencing a written collection or specification
-     (`terms` search on the reference fields) get their collection and specification fields recomputed.
-     A document never enriched before does not count as changed, so a full reindex does not cascade.
+  4. cascade: ancestors at every level of the entities whose where-used closure changed (recursive query upward) get
+     their where-used fields recomputed; the products listed by, assigned to, or still indexed as referencing a written
+     collection or specification (`terms` search on the reference fields) get their collection and specification fields
+     recomputed. A document never enriched before does not count as changed, so a full reindex does not cascade.
+     Every lookup runs, even once the budget of the cycle is spent, and returns at most
+     `becpg.closure.backlog-lookup-limit` entities (plus the entities of the chunk; the index lookups page with a scroll
+     beyond `max_result_window`). The first `becpg.closure.cascade-limit` entities of the cycle (step run) are written at
+     once; the others are queued in the closure backlog (below), never dropped. The backlog is written before the
+     granted entities, and a backlog that cannot be reached fails the chunk, which is retried.
 - Deletions and the trashcan, without relying on the repository audit policy:
   - the `processors` decoration also records, by uuid, every node read as deleted (`sys:deleted`, purge or archive:
     the workspace row of an archived node becomes `sys:deleted` with the same uuid) or living in the archive store
@@ -82,11 +86,27 @@ content index the repository creates; about 3 600 used on the dev copy before th
     its document gets a `doc` partial update with every `dl_*` and closure field emptied and, when
     `becpg.embedding.enabled`, `emb`, `emb_model` and `emb_hash` set to `null`; a purged entity needs nothing, the
     upstream tombstone replaces the whole document;
-  - removal cascade (within the cascade limit): the documents whose closure fields hold the node reference of a
-    removed node (`terms` on the six `becpg_*` fields) get all their closures read again from the database, which
-    lost the associations of the removed node;
+  - removal cascade (within the cascade limit, the rest through the closure backlog): the documents whose closure
+    fields hold the node reference of a removed node (`terms` on the six `becpg_*` fields) get all their closures read
+    again from the database, which lost the associations of the removed node;
   - a restored entity is moved back to the workspace store with its uuid: the upstream reindexes it as live
     (`NODE_CREATED`), so it is enriched again with its restored lines, and its vector is recomputed (`emb_hash` cleared).
+- Closure backlog: the entities the cascade could not update within its budget are documents of a small index shared
+  by the instances of the cluster (`becpg.closure.backlog-index`, `becpg-closure-backlog` by default, created on the
+  first entry with a strict mapping: `index`, `scope`, `entityId`, `uuid` keywords and longs, `queuedAt`). The document
+  id is `<target index>|<scope>|<entity id>` (scope `WHERE_USED`, `REFERENCES` or `ALL`): an entity queued again for the
+  same index and scope overwrites its entry and is stored once; queued for two scopes it has two entries, each
+  recomputing its own fields. A drainer thread (`ClosureBacklogDrainer`, only when `becpg.closure.enabled`) runs every
+  `becpg.closure.backlog-drain-interval`, never concurrently with itself, even when nothing changes in the repository:
+  it reads the oldest entries of the index of its instance (at most the cascade limit, within `max_result_window`), keeps
+  the nodes still in the configured store, groups them by index and scope, reads their closures from the database,
+  writes them as partial updates and removes the entries. The removal is conditional on the `seq_no` / `primary_term`
+  read: an entity queued again while it was recomputed keeps its entry for the next run. A node gone from the database
+  is removed from the backlog; a transient failure (search engine or database) keeps the entries for the next run. The
+  drainer may write the same documents as the indexing step: both write closures read from the database.
+  `closureBacklog` in `GET /becpg/api/v1/status` is the number of entries for the instance (`null` when the closures are
+  disabled). The `/await` endpoint does not wait for it: a cascade over 100 000 products must not block the
+  `waitForIndex` of a user, whose own entity is written by the indexing step.
 - The beCPG mapping is put once per concrete index (name + UUID, checked every `identity-check-interval-ms`);
   a permanent refusal is logged at ERROR and switches the enrichment off for that index.
 - A transient failure (search engine or database) fails the chunk and keeps the recorded lines; any other failure is
@@ -109,7 +129,10 @@ content index the repository creates; about 3 600 used on the dev copy before th
 | `becpg.datalist.max-lines-per-entity` | 9000 | under `index.mapping.nested_objects.limit` (10000) |
 | `becpg.datalist.identity-check-interval-ms` | 60000 | |
 | `becpg.closure.enabled` | `false` | closure fields and cascade |
-| `becpg.closure.cascade-limit` | 10000 | entities updated by cascade per cycle, WARN when capped |
+| `becpg.closure.cascade-limit` | 10000 | entities updated at once by cascade per cycle, the others queued in the backlog (WARN once per cycle); also the entries recomputed by one drainer run (10000 when 0) |
+| `becpg.closure.backlog-lookup-limit` | 200000 | entities one cascade lookup returns, WARN when reached |
+| `becpg.closure.backlog-index` | `becpg-closure-backlog` | backlog index, shared by the instances of a cluster |
+| `becpg.closure.backlog-drain-interval` | 30s | delay between two drainer runs |
 
 ## Limits
 
@@ -121,5 +144,13 @@ content index the repository creates; about 3 600 used on the dev copy before th
   naming a removed node in the lines of another entity stays until that entity is written again.
 - A full reindex also reads the deleted and archived nodes: each chunk then costs one nested and one closure search,
   cheap on an empty index.
-- Entities beyond the cascade limit keep a stale closure until they are written again (count logged at the start of
-  the next cycle).
+- Entities beyond the cascade limit keep a stale closure until the drainer reaches them: at most the cascade limit per
+  drain interval (10 000 every 30 s by default, so 90 000 queued products take about 5 minutes). The count queued by
+  a cycle is logged at the start of the next one; `closureBacklog` shows what is left.
+- One cascade lookup returns at most `becpg.closure.backlog-lookup-limit` entities (plus the entities of the chunk): the
+  entities beyond are neither updated nor queued and keep a stale closure until they are written again. Reaching the
+  cap is logged at WARN; raise the limit or reindex.
+- An entry whose recomputation keeps failing for another reason than a transient one (a document refused by the index)
+  stays in the backlog and is retried every run, with a WARN each time.
+- The `/await` endpoint does not wait for the backlog: right after a change, a search on the where-used, collection or
+  specification fields of entities beyond the cascade limit can still return the previous closure.
