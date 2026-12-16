@@ -32,6 +32,7 @@ import java.io.*;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -57,6 +58,8 @@ public abstract class AlfrescoNodeProcessor
 {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AlfrescoNodeProcessor.class);
+    /** beCPG: quotes, escapes and spaces found around some stored locales. */
+    private static final Pattern LOCALE_NOISE = Pattern.compile("[\"\\\\\\s]");
 
     /**
      * Resolution, logging and the unresolved-namespace metric all live in the resolver, so every path that turns a {@link QName} into a field name reports the same way.
@@ -287,6 +290,27 @@ public abstract class AlfrescoNodeProcessor
         return extractor.getProperties();
     }
 
+    /**
+     * beCPG: parses the locale of a localized property value. Some repositories hold locales stored with quotes or
+     * escapes (\"fr\"), which used to fail the whole node; they are cleaned, and a locale still unreadable only drops
+     * that value.
+     *
+     * @param localeStr the locale as stored in alf_locale
+     * @return the locale, or {@code null} when it cannot be read
+     */
+    static Locale parseLocale(String localeStr)
+    {
+        String cleaned = localeStr == null ? "" : LOCALE_NOISE.matcher(localeStr).replaceAll("");
+        try
+        {
+            return StringUtils.parseLocale(cleaned);
+        }
+        catch (IllegalArgumentException e)
+        {
+            return null;
+        }
+    }
+
     private class LocalizedPropertiesExtractor
     {
         private final Map<String, Map<String, String>> properties = new HashMap<>();
@@ -303,10 +327,16 @@ public abstract class AlfrescoNodeProcessor
                     .flatMap(p -> getPrefixedPropertyName(p.getPropertyKey().getUri(), p.getPropertyKey().getLocalName()));
 
             possibleName.ifPresent(propertyName -> {
-                String propertyLang = StringUtils.parseLocale(nodeProperty.getPropertyKey().getLocaleStr()).toString();
+                Locale propertyLocale = parseLocale(nodeProperty.getPropertyKey().getLocaleStr());
+                if (propertyLocale == null)
+                {
+                    LOGGER.warn("Ignoring the value of {} in the unreadable locale {}", propertyName,
+                            nodeProperty.getPropertyKey().getLocaleStr());
+                    return;
+                }
                 String propertyValue = nodeProperty.getPropertyValue().getStringValue();
 
-                properties.computeIfAbsent(propertyName, k -> new HashMap<>()).put(propertyLang, propertyValue);
+                properties.computeIfAbsent(propertyName, k -> new HashMap<>()).put(propertyLocale.toString(), propertyValue);
             });
         }
     }
