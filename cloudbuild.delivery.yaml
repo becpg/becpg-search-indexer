@@ -1,0 +1,97 @@
+# Delivery build of becpg-search-indexer (#35261), trigger becpg-search-indexer-delivery on a release tag
+# pushed by release.sh (<major>.<minor>.<build>, e.g. 1.0.0).
+#
+# Publishes, in europe-docker.pkg.dev/becpg-314807/becpg-docker:
+#   becpg-search-indexer:<_VERSION>                              and :latest
+#   becpg-opensearch:<_OPENSEARCH_VERSION>-<_VERSION>, e.g. 2.19.1-1.0.0, and :latest
+# then scans both and fails on a vulnerability of a severity listed in _SCAN_FAIL_ON. The images are
+# already pushed when the scan fails: the build is red, and /becpg-post-release raises no channel on it.
+#
+# Nothing is deployed: /becpg-post-release raises LAST_SEARCH_INDEXER_VERSION and LAST_OPENSEARCH_VERSION
+# in becpg-saas (canary cells), /becpg-promote-stable their STABLE_ value.
+#
+# _VERSION is raised by release.sh after each release, so the tag commit carries the version of its tag.
+# _OPENSEARCH_VERSION is the tag of the FROM line of becpg/images/opensearch/Dockerfile: change both together.
+steps:
+  # A tag that is not the version of this file would publish an image under the wrong number.
+  - id: check-versions
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        if [ "${TAG_NAME}" != "${_VERSION}" ]; then
+          echo "Tag '${TAG_NAME}' does not match _VERSION '${_VERSION}' of cloudbuild.delivery.yaml" >&2
+          exit 1
+        fi
+        DOCKERFILE_OPENSEARCH="$$(becpg/ci/opensearch-version.sh)"
+        if [ "$${DOCKERFILE_OPENSEARCH}" != "${_OPENSEARCH_VERSION}" ]; then
+          echo "becpg/images/opensearch/Dockerfile is on OpenSearch $${DOCKERFILE_OPENSEARCH}, _OPENSEARCH_VERSION is '${_OPENSEARCH_VERSION}'" >&2
+          exit 1
+        fi
+  # The tests ran in the CI of the commit and on bench-host before release.sh.
+  - id: build
+    name: maven:3.9-eclipse-temurin-21
+    entrypoint: mvn
+    args:
+      - -B
+      - -ntp
+      - -P
+      - docker-image
+      - -DskipTests
+      - -Dmaven.buildNumber.skip=true
+      - install
+    volumes:
+      - name: m2
+        path: /root/.m2
+  - id: build-images
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        becpg/ci/build-images.sh ${_DOCKER_REPO} ${_VERSION} ${_OPENSEARCH_TAG}
+        docker tag ${_DOCKER_REPO}/becpg-search-indexer:${_VERSION} ${_DOCKER_REPO}/becpg-search-indexer:latest
+        docker tag ${_DOCKER_REPO}/becpg-opensearch:${_OPENSEARCH_TAG} ${_DOCKER_REPO}/becpg-opensearch:latest
+  - id: push-images
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        docker push ${_DOCKER_REPO}/becpg-search-indexer:${_VERSION}
+        docker push ${_DOCKER_REPO}/becpg-search-indexer:latest
+        docker push ${_DOCKER_REPO}/becpg-opensearch:${_OPENSEARCH_TAG}
+        docker push ${_DOCKER_REPO}/becpg-opensearch:latest
+  - id: scan-images
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        becpg/ci/scan-image.sh ${_DOCKER_REPO}/becpg-search-indexer:${_VERSION} "${_SCAN_FAIL_ON}"
+        becpg/ci/scan-image.sh ${_DOCKER_REPO}/becpg-opensearch:${_OPENSEARCH_TAG} "${_SCAN_FAIL_ON}"
+substitutions:
+  _REGISTRY_PROJECT_ID: becpg-314807
+  _DOCKER_REPO: europe-docker.pkg.dev/${_REGISTRY_PROJECT_ID}/becpg-docker
+  _VERSION: 1.0.0
+  _OPENSEARCH_VERSION: 2.19.1
+  _OPENSEARCH_TAG: ${_OPENSEARCH_VERSION}-${_VERSION}
+  # Comma separated severities that fail the delivery (release-security-checklist: no critical vulnerability).
+  _SCAN_FAIL_ON: CRITICAL
+timeout: 3600s
+options:
+    dynamic_substitutions: true
+    machineType: E2_HIGHCPU_8
+    logging: CLOUD_LOGGING_ONLY
+    requestedVerifyOption: VERIFIED
+# Listed so that Cloud Build records them and their provenance (requestedVerifyOption: VERIFIED).
+images:
+  - '${_DOCKER_REPO}/becpg-search-indexer:${_VERSION}'
+  - '${_DOCKER_REPO}/becpg-search-indexer:latest'
+  - '${_DOCKER_REPO}/becpg-opensearch:${_OPENSEARCH_TAG}'
+  - '${_DOCKER_REPO}/becpg-opensearch:latest'
