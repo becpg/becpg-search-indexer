@@ -150,6 +150,8 @@ services:
       BECPG_ADMIN_READ_PASSWORD: ${BECPG_ADMIN_READ_PASSWORD:-read}
       BECPG_ADMIN_ADMIN_USER: admin
       BECPG_ADMIN_ADMIN_PASSWORD: ${BECPG_ADMIN_ADMIN_PASSWORD:-admin}
+      # The beCPG image reads its driver from /opt/becpg/lib, hidden here by the config mount
+      LOADER_PATH: /opt/db-drivers
     # The upstream 1g limit was reached (1017 MiB) during the full reindex
     mem_limit: 1536m
     ports:
