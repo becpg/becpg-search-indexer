@@ -87,7 +87,7 @@ public class RemovedNodeHandler {
                 ClosureFields.allFields().forEach(field -> cleared.put(field, List.of()));
             }
             if (embedding) {
-                List.of(EmbeddingMappingBuilder.VECTOR_FIELD, EmbeddingMappingBuilder.MODEL_FIELD,
+                List.of(EmbeddingMappingBuilder.VECTOR_FIELD, EmbeddingMappingBuilder.ASPECTS_FIELD, EmbeddingMappingBuilder.MODEL_FIELD,
                         EmbeddingMappingBuilder.HASH_FIELD).forEach(field -> cleared.put(field, null));
             }
             return new RemovalSettings(paths, cleared);

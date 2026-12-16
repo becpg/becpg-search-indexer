@@ -21,7 +21,44 @@ halves the memory of the graph for a recall loss below one point on text embeddi
 quantisation for Faiss (int8 exists for the Lucene engine only), so fp16 is the default (`becpg.embedding.encoder=none`
 keeps 32-bit floats).
 
-### Consolidated text
+### Texts per aspect (default: `becpg.embedding.text-source=repository`)
+
+The repository builds the texts: `POST <alfresco.repository.url>/service/api/solr/becpg/embedding-texts`
+`{"nodeRefs": [...]}` (under `/api/solr`, so the repository checks the search shared secret, header
+`X-Alfresco-Search-Secret` = `alfresco.content.transform.sharedSecret`) answers one text per **aspect** of each entity.
+The aspects are configured per instance on the AI publication channel (`becpg-ai`), key `embedding` of
+`bp:pubChannelConfig`: a pack by business (`food` by default, `cosmetic`, `none`) whose aspects the instance replaces,
+adds to or disables, with the locales of the texts:
+
+```json
+"embedding": { "pack": "cosmetic", "locales": ["fr", "en"],
+  "aspects": [ { "name": "sensory", "types": ["bcpg:finishedProduct"],
+                 "lists": [ { "list": "bcpg:organoList", "fields": ["bcpg:organoListOrgano", "bcpg:organoListValue"] } ] } ],
+  "disabledAspects": ["claims"] }
+```
+
+An aspect names entity fields and data list columns, `assoc|property` for a property of an association target (the
+function of an ingredient), with `sort`, `max` and `when` on the rows; any type, list or field of the instance models,
+client models included. The `food` pack: `identity` (names, description, hierarchy, suppliers), `composition`
+(ingredients with their function and origin, compositions), `sensory` (`bcpg:organoList`), `claims` (claims held,
+voluntary allergens). Numbers (costs, nutrients, LCA) are left to the data list filters: a text embedding does not
+compare numbers.
+
+The indexer writes:
+
+| Field | Content |
+|---|---|
+| `emb` | vector of the whole text (the aspect texts one after the other, cut at `max-text-length`): similar entities, search on every aspect |
+| `emb_aspects` | nested, `{aspect: keyword, emb: knn_vector}` per aspect: search on one aspect |
+| `emb_hash` | fingerprint of every text: a change of one aspect, or of the channel configuration, gives new vectors |
+
+becpg-ai receives the whole text and the aspect texts of a batch in requests of at most 64 texts. Changing the aspects
+on the channel then running `embed-backfill` recomputes only the entities whose texts changed.
+
+`becpg.embedding.text-source=index` (or no `alfresco.repository.url`) keeps the texts read from the indexed document,
+below, with no aspect.
+
+### Consolidated text (`text-source=index`)
 
 One line per property that has a value, `<localName>: <values>`, in the configured order, cut at
 `becpg.embedding.max-text-length` characters. Default fields (`becpg.embedding.text-fields`):
@@ -32,6 +69,26 @@ One line per property that has a value, `<localName>: <values>`, in the configur
 | `bcpg:legalName`, `bcpg:pluralLegalName` | the regulatory name, often the most descriptive one |
 | `bcpg:code`, `bcpg:erpCode` | identifiers: a query naming them lands close to the entity (the repository also puts an exact match first) |
 | `cm:description`, `bcpg:productComments` | free text describing the product or partner |
+
+Then the **labels** the document only holds as node references (`becpg.embedding.label-sources`), one line per
+source, read from the target documents of the same index (one `mget` per batch, a second one for the qualifier):
+
+| Source (default) | Line |
+|---|---|
+| `bcpg:productHierarchy1/label=family`, `bcpg:productHierarchy2/label=subfamily` | family and subfamily labels |
+| `bcpg:suppliers/label=suppliers`, `bcpg:geoOrigin/label=origin` | supplier names, origins |
+| `dl_ingList/bcpg:ingListIng/label=ingredients/sort=bcpg:ingListQtyPerc` | ingredients, largest quantity first, each with its technological function (`bcpg:ingTypeV2` of the ingredient, `label-qualifier-field`) and the start of its description (`label-description-field`, 160 characters) |
+| `dl_labelClaimList/bcpg:lclLabelClaim/label=claims/when=bcpg:lclClaimValue=true` | claims held |
+
+followed by a `functions:` line with the distinct functions. A target label is the first of `label-fields`
+(`bcpg:legalName`, `bcpg:charactName`, `bcpg:lkvValue`, `bcpg:lvValue`, `cm:title`, `cm:name`); at most `label-max-values`
+(15) labels per line. An empty `label-sources` vectorises the text fields only.
+
+Why: on the dev copy (3 280 raw materials), 11.6 % have a description, 27.6 % a legal name and 4.6 % comments, so the
+text of most raw materials is a name and a code; 56 % have an ingredient list, and 90 % of the 28 657 ingredients carry
+a function (thickener, emulsifier, preservative...). The enriched text averages 159 characters against 85. The
+fingerprint covers the whole text, so a renamed ingredient or hierarchy value reaches the vector of an entity at its
+next change or at the next backfill, not before.
 
 Multilingual properties are read as the upstream indexer stores them (one value, by locale priority). Associations and
 list values are not in the text: the document holds node references, not labels. Values are read from the document the
@@ -94,7 +151,8 @@ returned unchanged.
 | `becpg.embedding.ai-token` | empty | becpg-ai `ai.internal.auth.token` |
 | `becpg.embedding.dimension` | 768 | must equal `ai.internal.embed.dimension` |
 | `becpg.embedding.entity-types` | finished, semi-finished, local semi-finished, raw material, packaging material, packaging kit, resource, supplier, client, specification | |
-| `becpg.embedding.text-fields` | see above | |
+| `becpg.embedding.text-source` | `repository` | `repository` (aspects of the AI channel) or `index` |
+| `becpg.embedding.text-fields` | see above | `text-source=index` |
 | `becpg.embedding.max-text-length` | 4000 | characters |
 | `becpg.embedding.batch-size` | 32 | texts per becpg-ai request |
 | `becpg.embedding.queue-capacity` | 20000 | documents waiting |
@@ -113,9 +171,10 @@ the becpg-ai URL is the existing `beCPG.ai.serverUrl`.
 
 ## How to enable
 
-1. **OpenSearch with the k-NN plugin.** The low-memory POC image `becpg/poc/opensearch-slim` removes every plugin: the
-   vectors cannot be used with it (the worker logs one ERROR and switches itself off). Use the standard
-   `opensearchproject/opensearch:2.19.x` image, or add `opensearch-knn` to the slim one.
+1. **OpenSearch with the k-NN plugin.** The low-memory image `becpg/poc/opensearch-slim` removes every plugin: the
+   vectors cannot be used with it (the worker logs one ERROR and switches itself off). Build it with
+   `--build-arg KEEP_PLUGINS=opensearch-knn` (tag `<version>-knn`): idle, with a 512 MB heap, it takes the same memory as
+   the plugin-less image (751 against 749 MiB on bench-host); the graphs then take the native memory of the sizing below.
 2. **`index.knn: true` on the content index.** It is a static setting and the repository creates the index, so install
    an index template **before** the index is created (on an existing index: recreate it and reindex):
 
@@ -126,8 +185,11 @@ the becpg-ai URL is the existing `beCPG.ai.serverUrl`.
    ```
 3. **becpg-ai**: set `ai.internal.auth.token` (a long random secret) and check that the embedding model has a provider
    key; give the same token to the indexer (`becpg.embedding.ai-token`) with `becpg.embedding.ai-url`.
-4. Indexer: `becpg.embedding.enabled=true`. Existing entities get their vector when they change; for a full backfill run
-   a reindex (the fingerprint makes a second pass free).
+4. Indexer: `becpg.embedding.enabled=true`. Existing entities get their vector when they change; to give one to every
+   entity without a reindex, run the admin action `embed-backfill` (`POST /becpg/api/v1/actions`
+   `{"action": "embed-backfill"}`, admin role): it pages through the documents of the entity types and queues them,
+   waiting for room instead of dropping; the fingerprint makes a second run cost one read per entity and no becpg-ai
+   call. One run at a time (409 while one runs), 501 when the vectors are disabled.
 5. Repository: `becpg.search.hybrid.enabled=true` (Elasticsearch subsystem only; ignored on Solr).
 6. Measure with `becpg/poc/recall-bench.py` (lexical, knn, hybrid recall@k on a queries file) before switching on in
    production.
@@ -145,6 +207,30 @@ left to the JVM by default). Estimate: `1.1 × (bytes per component × dimension
 becpg-ai: one request per 32 changed entities; a full backfill of 100 000 entities is about 3 100 requests and, with
 about 60 tokens per text, 6 million embedding tokens. These calls are not metered per user in becpg-ai (no user call
 owns them).
+
+## Dev copy POC (December 2026)
+
+`becpg/poc/vector/` (README there): OpenSearch 2.19.1 with opensearch-knn, Ollama `embeddinggemma` (768 dimensions, CPU,
+no data leaves the host) behind a stand-in of `/internal/ai/embed`, the entity and characteristic documents of the
+dev copy, the two texts above and the four ranking modes. Measured on bench-host (16 cores, 6 given to Ollama):
+
+| | |
+|---|---|
+| Vectors, 3 280 raw materials | 18 texts/s (L7 text, 85 characters), 13.5 texts/s (enriched, 159 characters) |
+| Query | embedding 85 ms (CPU), filtered k-NN 5 to 25 ms, lexical 20 to 25 ms |
+
+What it showed:
+
+- k-NN wins where the words differ: another language (`Süßungsmittel` finds the sugars, lexical finds nothing), a
+  typo, a near synonym (`source de protéines végétales`: pea and wheat proteins, lexical: spring water).
+- The enriched text finds raw materials by the function of their ingredients (`émulsifiant`: an E471 named by its code).
+- A subjective query (`plus onctueux`) fails in every mode: the pectins and thickeners rank 150 to 500. Entities whose
+  text says nothing (`Essai`, `Raw material 1`) are close to every query, and the fusion brings them into the
+  lexical results. Rewritten by an agent into functions and ingredients (`épaississant gélifiant texturant : pectine,
+  amidon, gomme xanthane...`), the hybrid ranking is right. The reasoning belongs to the LLM (Chef, MCP client), the
+  index brings the recall.
+- Duplicates: 734 pairs of raw materials above a cosine of 0.95, mostly copies, versions and supplier variants:
+  candidates to review, not a decision.
 
 ## Limits
 

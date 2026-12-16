@@ -117,6 +117,7 @@ public class EntityMappingRegistrar {
 
     private boolean putMapping(String index) {
         try {
+            gateway.ensureNestedFieldsLimit(index, nestedFieldCount());
             gateway.putMapping(index, properties);
             LOGGER.info("Mapped {} beCPG entity fields in index {}", properties.size(), index);
             return true;
@@ -127,6 +128,16 @@ public class EntityMappingRegistrar {
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot map the beCPG entity fields in index " + index, e);
         }
+    }
+
+    private int nestedFieldCount() {
+        int nested = 0;
+        for (Property property : properties.values()) {
+            if (property.isNested()) {
+                nested++;
+            }
+        }
+        return nested;
     }
 
     private record MappingState(String identity, boolean mapped, long checkedAt) {

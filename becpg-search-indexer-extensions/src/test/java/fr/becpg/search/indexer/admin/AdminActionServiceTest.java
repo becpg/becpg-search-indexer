@@ -135,4 +135,24 @@ class AdminActionServiceTest {
 
         assertEquals(409, service.execute(new ActionRequest(AdminActionService.REPLAY_DLQ, null), ADMIN).httpStatus());
     }
+
+    @Test
+    void embedBackfillIsNotImplementedWithoutVectors() {
+        ActionOutcome outcome = service.execute(new ActionRequest(AdminActionService.EMBED_BACKFILL, null), ADMIN);
+
+        assertEquals(501, outcome.httpStatus());
+    }
+
+    @Test
+    void embedBackfillStartsOnceAtATime() {
+        boolean[] running = {false};
+        AdminActionService withVectors = new AdminActionService(pauseController, jobRunner, auditLog, new MutableClock(NOW), () -> {
+            boolean started = !running[0];
+            running[0] = true;
+            return started;
+        });
+
+        assertEquals(202, withVectors.execute(new ActionRequest(AdminActionService.EMBED_BACKFILL, null), ADMIN).httpStatus());
+        assertEquals(409, withVectors.execute(new ActionRequest(AdminActionService.EMBED_BACKFILL, null), ADMIN).httpStatus());
+    }
 }

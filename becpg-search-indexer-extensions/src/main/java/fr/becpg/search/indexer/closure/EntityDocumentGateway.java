@@ -44,6 +44,18 @@ public interface EntityDocumentGateway {
     void putMapping(String index, Map<String, Property> properties) throws IOException;
 
     /**
+     * Raises {@code index.mapping.nested_fields.limit} (a dynamic setting, 50 by default) when it is below the number of
+     * nested fields about to be mapped plus a headroom; never lowers it.
+     *
+     * @param index the index or alias name
+     * @param nestedFields the number of nested fields the mapping will hold
+     * @throws IOException if the cluster cannot be reached
+     */
+    default void ensureNestedFieldsLimit(String index, int nestedFields) throws IOException {
+        // most gateways (tests) have no limit to raise
+    }
+
+    /**
      * Reads keyword fields of existing documents.
      *
      * @param index the index or alias name

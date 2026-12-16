@@ -31,7 +31,7 @@ class EmbeddingMappingBuilderTest {
     void mapsAFaissHnswVectorOfTheConfiguredDimension() {
         EmbeddingProperties properties = new EmbeddingProperties();
 
-        assertThat(EmbeddingMappingBuilder.build(properties)).containsOnlyKeys("emb", "emb_model", "emb_hash");
+        assertThat(EmbeddingMappingBuilder.build(properties)).containsOnlyKeys("emb", "emb_model", "emb_hash", "emb_aspects");
         assertThat(EmbeddingMappingBuilder.build(properties).get("emb").knnVector().dimension()).isEqualTo(768);
         assertThat(EmbeddingMappingBuilder.build(properties).get("emb").knnVector().method().engine()).isEqualTo("faiss");
     }

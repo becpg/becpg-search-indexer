@@ -34,6 +34,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import fr.becpg.search.indexer.acl.AclChangeTrackingService;
+import fr.becpg.search.indexer.embedding.EmbeddingBackfill;
 import fr.becpg.search.indexer.embedding.EmbeddingWorker;
 
 /**
@@ -226,9 +227,9 @@ public class AdminConfiguration {
      */
     @Bean
     public AdminActionService becpgAdminActionService(PauseController becpgPauseController,
-            AdminJobRunner becpgAdminJobRunner) {
+            AdminJobRunner becpgAdminJobRunner, ObjectProvider<EmbeddingBackfill> embeddingBackfill) {
         return new AdminActionService(becpgPauseController, becpgAdminJobRunner, new AdminAuditLog(),
-                CLOCK);
+                CLOCK, EmbeddingBackfillTrigger.of(embeddingBackfill.getIfAvailable()));
     }
 
     /**

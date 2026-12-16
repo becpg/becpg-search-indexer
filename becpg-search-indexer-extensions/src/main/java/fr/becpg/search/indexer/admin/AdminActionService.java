@@ -55,8 +55,11 @@ public class AdminActionService {
     /** Drains the dead-letter index. */
     public static final String REPLAY_DLQ = "replay-dlq";
 
+    /** Queues every entity document for its vector (entities indexed before the vectors were enabled). */
+    public static final String EMBED_BACKFILL = "embed-backfill";
+
     /** Every supported action. */
-    public static final List<String> SUPPORTED_ACTIONS = List.of(PAUSE, RESUME, REINDEX_FROM, REPLAY_DLQ);
+    public static final List<String> SUPPORTED_ACTIONS = List.of(PAUSE, RESUME, REINDEX_FROM, REPLAY_DLQ, EMBED_BACKFILL);
 
     static final String PARAM_FROM_TIME = "fromTime";
     static final String PARAM_TO_TIME = "toTime";
@@ -70,14 +73,17 @@ public class AdminActionService {
     private static final String RESUME_DEFERRED = "Operator pause released; reindexing resumes when the admin job ends";
     private static final String JOB_SUBMITTED = "Job submitted";
     private static final String LIST_SEPARATOR = ", ";
+    private static final String BACKFILL_STARTED = "Embedding backfill started";
+    private static final String BACKFILL_RUNNING = "An embedding backfill is already running";
 
     private final PauseController pauseController;
     private final AdminJobRunner jobRunner;
     private final AdminAuditLog auditLog;
     private final Clock clock;
+    private final EmbeddingBackfillTrigger backfillTrigger;
 
     /**
-     * Creates the service.
+     * Creates the service of an indexer without entity vectors.
      *
      * @param pauseController the scheduler pause control
      * @param jobRunner the admin job runner
@@ -86,10 +92,25 @@ public class AdminActionService {
      */
     public AdminActionService(PauseController pauseController, AdminJobRunner jobRunner, AdminAuditLog auditLog,
             Clock clock) {
+        this(pauseController, jobRunner, auditLog, clock, EmbeddingBackfillTrigger.NONE);
+    }
+
+    /**
+     * Creates the service.
+     *
+     * @param pauseController the scheduler pause control
+     * @param jobRunner the admin job runner
+     * @param auditLog the audit log
+     * @param clock the clock
+     * @param backfillTrigger starts the embedding backfill
+     */
+    public AdminActionService(PauseController pauseController, AdminJobRunner jobRunner, AdminAuditLog auditLog,
+            Clock clock, EmbeddingBackfillTrigger backfillTrigger) {
         this.pauseController = pauseController;
         this.jobRunner = jobRunner;
         this.auditLog = auditLog;
         this.clock = clock;
+        this.backfillTrigger = backfillTrigger;
     }
 
     /**
@@ -116,6 +137,9 @@ public class AdminActionService {
                 case RESUME -> resume();
                 case REINDEX_FROM -> reindexFrom(request.fromTime());
                 case REPLAY_DLQ -> submit(REPLAY_DLQ, UpstreamIndexerBridge.REINDEX_DLQ_JOB_BEAN, runParameters().toJobParameters());
+                case EMBED_BACKFILL -> backfillTrigger.start()
+                        ? ActionOutcome.of(HttpStatus.ACCEPTED.value(), EMBED_BACKFILL, BACKFILL_STARTED)
+                        : ActionOutcome.of(HttpStatus.CONFLICT.value(), EMBED_BACKFILL, BACKFILL_RUNNING);
                 default -> ActionOutcome.of(HttpStatus.NOT_IMPLEMENTED.value(), action,
                         UNSUPPORTED_ACTION + String.join(LIST_SEPARATOR, SUPPORTED_ACTIONS));
             };

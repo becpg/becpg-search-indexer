@@ -91,6 +91,34 @@ public class EmbeddingQueue {
     }
 
     /**
+     * Queues documents, waiting as long as needed for room: for the backfill, which has no indexing to protect.
+     *
+     * @param documentIds the ids of the entity documents
+     * @return the number of documents left out because the queue was disabled
+     * @throws InterruptedException if the thread is interrupted while waiting
+     */
+    public int offerWaiting(Collection<String> documentIds) throws InterruptedException {
+        int left = 0;
+        lock.lockInterruptibly();
+        try {
+            for (String documentId : documentIds) {
+                while (pending.size() >= capacity && !disabled && !pending.contains(documentId)) {
+                    notFull.await();
+                }
+                if (disabled) {
+                    left++;
+                } else if (pending.add(documentId)) {
+                    notEmpty.signal();
+                }
+            }
+        } finally {
+            lock.unlock();
+        }
+        dropped.addAndGet(left);
+        return left;
+    }
+
+    /**
      * Takes the oldest waiting documents, waiting up to the timeout for the first one.
      *
      * @param maxSize the maximum number of documents taken

@@ -51,6 +51,9 @@ import org.opensearch.client.opensearch.core.bulk.BulkResponseItem;
 import org.opensearch.client.opensearch.core.bulk.UpdateOperation;
 import org.opensearch.client.opensearch.core.mget.MultiGetResponseItem;
 import org.opensearch.client.opensearch.core.search.Hit;
+import org.opensearch.client.opensearch.indices.GetIndicesSettingsRequest;
+import org.opensearch.client.opensearch.indices.IndexSettings;
+import org.opensearch.client.opensearch.indices.IndexState;
 import org.opensearch.client.opensearch.indices.PutMappingRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,6 +76,10 @@ public class OpenSearchEntityDocumentGateway implements EntityDocumentGateway {
     private static final char PATH_SEPARATOR = '.';
     /** Default {@code index.max_result_window}: a larger size is refused with HTTP 400. */
     static final int MAX_RESULT_WINDOW = 10_000;
+
+    private static final String NESTED_FIELDS_LIMIT_SETTING = "index.mapping.nested_fields.limit";
+    /** Nested fields kept free above the beCPG ones: the vectors per aspect, the upstream ones. */
+    private static final int NESTED_FIELDS_HEADROOM = 20;
 
     private final OpenSearchClient client;
 
@@ -124,6 +131,35 @@ public class OpenSearchEntityDocumentGateway implements EntityDocumentGateway {
             return List.of();
         }
         return searchIds(index, nestedValuesQuery(fieldPaths, values), limit);
+    }
+
+    @Override
+    public void ensureNestedFieldsLimit(String index, int nestedFields) throws IOException {
+        long wanted = (long) nestedFields + NESTED_FIELDS_HEADROOM;
+        GetIndicesSettingsRequest request = GetIndicesSettingsRequest.of(builder -> builder.index(index).includeDefaults(true)
+                .name(NESTED_FIELDS_LIMIT_SETTING));
+        long current = Long.MAX_VALUE;
+        for (IndexState state : client.indices().getSettings(request).result().values()) {
+            current = Math.min(current, Math.max(nestedLimitOf(state.settings()), nestedLimitOf(state.defaults())));
+        }
+        if (current != Long.MAX_VALUE && current >= wanted) {
+            return;
+        }
+        client.indices().putSettings(builder -> builder.index(index)
+                .settings(settings -> settings.mapping(mapping -> mapping.nestedFields(limit -> limit.limit(wanted)))));
+        LOGGER.info("Raised index.mapping.nested_fields.limit of {} to {} for {} nested fields", index, wanted, nestedFields);
+    }
+
+    private static long nestedLimitOf(IndexSettings settings) {
+        if (settings == null) {
+            return 0;
+        }
+        long nested = settings.index() == null ? 0 : nestedLimitOf(settings.index());
+        if (settings.mapping() != null && settings.mapping().nestedFields() != null
+                && settings.mapping().nestedFields().limit() != null) {
+            return Math.max(nested, settings.mapping().nestedFields().limit());
+        }
+        return nested;
     }
 
     @Override

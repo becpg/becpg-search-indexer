@@ -102,4 +102,18 @@ class EntityMappingRegistrarTest {
 
         assertThrows(UncheckedIOException.class, () -> registrar.ensureMapping(INDEX));
     }
+
+    @Test
+    void raisesTheNestedFieldLimitBeforeMappingTheNestedLists() throws IOException {
+        Map<String, Property> nested = Map.of("dl_ingList", Property.of(property -> property.nested(n -> n)), "dl_nutList",
+                Property.of(property -> property.nested(n -> n)), "becpg_collections", Property.of(property -> property.keyword(k -> k)));
+        when(identity.read(INDEX)).thenReturn("alfresco@1");
+
+        new EntityMappingRegistrar(gateway, identity, nested, new EntityMappingRegistrar.RegistrarSettings(100, clock::get))
+                .ensureMapping(INDEX);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(gateway);
+        order.verify(gateway).ensureNestedFieldsLimit(INDEX, 2);
+        order.verify(gateway).putMapping(INDEX, nested);
+    }
 }

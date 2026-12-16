@@ -21,6 +21,9 @@
  */
 package fr.becpg.search.indexer.datalist;
 
+import java.io.IOException;
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.Set;
@@ -52,6 +55,7 @@ import fr.becpg.search.indexer.closure.EntityDocumentWriter;
 import fr.becpg.search.indexer.closure.EntityMappingRegistrar;
 import fr.becpg.search.indexer.closure.OpenSearchEntityDocumentGateway;
 import fr.becpg.search.indexer.embedding.EmbeddingProperties;
+import fr.becpg.search.indexer.namespace.RepositoryModelClient;
 
 /**
  * Wiring of the nested data lists ({@code becpg.datalist.enabled}) and of the closures ({@code becpg.closure.enabled}), both off by default.
@@ -66,6 +70,9 @@ public class DatalistIndexingConfiguration {
     private static final Logger LOGGER = LoggerFactory.getLogger(DatalistIndexingConfiguration.class);
 
     private static final String EMBEDDING_ENABLED = EmbeddingProperties.PREFIX + ".enabled";
+    private static final String REPOSITORY_URL = "alfresco.repository.url";
+    private static final String SHARED_SECRET = "alfresco.content.transform.sharedSecret";
+    private static final Duration REPOSITORY_TIMEOUT = Duration.ofSeconds(30);
 
     /**
      * Static so the post-processor is registered before the other beans are created.
@@ -95,9 +102,26 @@ public class DatalistIndexingConfiguration {
      * @return the nested list types, empty when the data lists are disabled
      */
     @Bean
-    public DatalistModel becpgDatalistModel(DatalistIndexingProperties properties) {
+    public DatalistModel becpgDatalistModel(DatalistIndexingProperties properties, Environment environment) {
         if (!properties.isEnabled()) {
             return DatalistModel.empty();
+        }
+        String repositoryUrl = environment.getProperty(REPOSITORY_URL, "");
+        if (properties.isFromRepository() && !repositoryUrl.isBlank()) {
+            HttpClient httpClient = HttpClient.newBuilder().connectTimeout(REPOSITORY_TIMEOUT).build();
+            RepositoryModelClient client = new RepositoryModelClient(httpClient, repositoryUrl,
+                    environment.getProperty(SHARED_SECRET, ""), REPOSITORY_TIMEOUT);
+            try {
+                DatalistModel model = new RepositoryDatalistModelLoader(client, properties.getRepositoryWait(),
+                        properties.getRepositoryRetryInterval(), Thread::sleep).load(new DatalistModelBuilder.Selection(
+                                properties.getRoots(), properties.getExcludedTypes(), properties.getIncludedTypes()));
+                LOGGER.info("Nested data list types: {} (read from the content models of {}): {}", model.types().size(),
+                        repositoryUrl, model.typeNames());
+                return model;
+            } catch (IOException e) {
+                LOGGER.warn("Cannot build the nested data list types from the content models of {} ({}), falling back to '{}'",
+                        repositoryUrl, e.getMessage(), properties.getFieldsFile());
+            }
         }
         DatalistModel model = new DatalistModelParser().read(properties.getFieldsFile());
         LOGGER.info("Nested data list types: {} (read from '{}')", model.types().size(), properties.getFieldsFile());

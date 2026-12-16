@@ -114,4 +114,39 @@ class EmbeddingProcessorTest {
 
         assertThrows(KnnUnavailableException.class, () -> processor.process(INDEX, List.of("u1")));
     }
+
+    @Test
+    void writesOneVectorPerAspectNextToTheWholeOne() throws IOException {
+        EntityTextSource source = (index, ids) -> Map.of("u1", new EntityTexts("whole", List.of(
+                new EntityTexts.AspectText("identity", "name"), new EntityTexts.AspectText("sensory", "creamy"))));
+        EmbeddingProcessor aspects = new EmbeddingProcessor(new EmbeddingProcessor.Parts(gateway, registrar, client,
+                new EmbeddingTextBuilder(List.of("cm:name"), 100), 2, null, source));
+        when(gateway.readKeywordFields(eq(INDEX), anyCollection(), anyCollection())).thenReturn(Map.of("u1", Map.of()));
+
+        assertThat(aspects.process(INDEX, List.of("u1"))).isEqualTo(1);
+
+        assertThat(sentTexts).containsExactly(List.of("whole", "name", "creamy"));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Map<String, Object>>> documents = ArgumentCaptor.forClass(Map.class);
+        verify(gateway).partialUpdate(eq(INDEX), documents.capture());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> written = (List<Map<String, Object>>) documents.getValue().get("u1").get("emb_aspects");
+        assertThat(written).extracting(aspect -> aspect.get("aspect")).containsExactly("identity", "sensory");
+        assertThat((float[]) written.get(1).get("emb")).containsExactly(0.6f, 0.8f);
+    }
+
+    @Test
+    void splitsTheTextsIntoRequestsOfAtMostSixtyFourTexts() throws IOException {
+        List<EntityTexts.AspectText> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 70; i++) {
+            many.add(new EntityTexts.AspectText("a" + i, "t" + i));
+        }
+        EmbeddingProcessor aspects = new EmbeddingProcessor(new EmbeddingProcessor.Parts(gateway, registrar, client,
+                new EmbeddingTextBuilder(List.of("cm:name"), 100), 2, null, (index, ids) -> Map.of("u1", new EntityTexts("w", many))));
+        when(gateway.readKeywordFields(eq(INDEX), anyCollection(), anyCollection())).thenReturn(Map.of("u1", Map.of()));
+
+        aspects.process(INDEX, List.of("u1"));
+
+        assertThat(sentTexts).extracting(List::size).containsExactly(64, 7);
+    }
 }

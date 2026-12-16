@@ -44,6 +44,12 @@ public final class EmbeddingMappingBuilder {
     public static final String MODEL_FIELD = "emb_model";
     /** The SHA-256 fingerprint of the vectorised text. */
     public static final String HASH_FIELD = "emb_hash";
+    /** Nested field holding one vector per aspect. */
+    public static final String ASPECTS_FIELD = "emb_aspects";
+    /** Aspect name, in {@link #ASPECTS_FIELD}. */
+    public static final String ASPECT_NAME_FIELD = "aspect";
+    /** Aspect vector, in {@link #ASPECTS_FIELD}. */
+    public static final String ASPECT_VECTOR_FIELD = "emb";
 
     static final String ENCODER_NONE = "none";
 
@@ -70,6 +76,9 @@ public final class EmbeddingMappingBuilder {
         fields.put(VECTOR_FIELD, vectorProperty(properties));
         fields.put(MODEL_FIELD, Property.of(p -> p.keyword(k -> k)));
         fields.put(HASH_FIELD, Property.of(p -> p.keyword(k -> k.index(false))));
+        Property vector = vectorProperty(properties);
+        fields.put(ASPECTS_FIELD, Property.of(p -> p.nested(n -> n.properties(ASPECT_NAME_FIELD, Property.of(a -> a.keyword(k -> k)))
+                .properties(ASPECT_VECTOR_FIELD, vector))));
         return fields;
     }
 

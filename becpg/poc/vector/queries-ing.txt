@@ -1,0 +1,5 @@
+# Subjective queries at the ingredient level (bcpg:ing: legal name, INCI description, technological function)
+une matière qui rendrait le produit plus onctueux
+plus doux pour la peau
+épaississant naturel
+agent moussant doux pour shampoing

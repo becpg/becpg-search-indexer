@@ -73,8 +73,8 @@ class RemovedNodeHandlerTest {
 
         assertThat(cleared).contains(entry("dl_ingList", List.of()), entry("dl_nutList", List.of()),
                 entry(ClosureFields.COLLECTIONS, List.of()), entry("becpg_wused_compo", List.of()), entry("emb", null),
-                entry("emb_model", null), entry("emb_hash", null));
-        assertThat(cleared).hasSize(2 + ClosureFields.allFields().size() + 3);
+                entry("emb_aspects", null), entry("emb_model", null), entry("emb_hash", null));
+        assertThat(cleared).hasSize(2 + ClosureFields.allFields().size() + 4);
     }
 
     @Test
