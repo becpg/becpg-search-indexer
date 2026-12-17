@@ -106,3 +106,9 @@ previous beCPG release tag and the new one. The images of a release are `becpg-s
 * InProgress #35261 - [Setup] Drop the single-use m2 volume Cloud Build rejects in the delivery build
 * [skip ci][Release]: Update CHANGELOG.md for 1.0.0 release
 
+
+## [ 1.0.2 ] - jeu. 17 déc 2026 17:53:13 CET
+
+* InProgress #35261 - [Security] Patch the system packages of the indexer image and move OpenSearch to 2.19.9
+* [skip ci][Release]: Update CHANGELOG.md for 1.0.1 release
+
