@@ -4,7 +4,7 @@
 #
 # KEEP_PLUGINS keeps some of them, space separated: "opensearch-knn" for the entity vectors (L7, becpg/docs/vectors.md),
 # built as becpg-opensearch-slim:<version>-knn. The k-NN graphs live off-heap: give the container room above the heap.
-FROM opensearchproject/opensearch:2.19.1
+FROM opensearchproject/opensearch:2.19.9
 ARG KEEP_PLUGINS=""
 RUN for i in 1 2 3 4 5; do \
       for p in $(bin/opensearch-plugin list); do \

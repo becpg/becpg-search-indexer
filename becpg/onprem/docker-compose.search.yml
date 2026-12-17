@@ -18,7 +18,7 @@ networks:
 
 services:
   becpg-opensearch:
-    image: ${BECPG_OPENSEARCH_IMAGE:-europe-docker.pkg.dev/becpg-314807/becpg-docker/becpg-opensearch-slim:2.19.1}
+    image: ${BECPG_OPENSEARCH_IMAGE:-europe-docker.pkg.dev/becpg-314807/becpg-docker/becpg-opensearch-slim:2.19.9}
     restart: unless-stopped
     environment:
       discovery.type: single-node

@@ -3,7 +3,7 @@
 #
 # Publishes, in europe-docker.pkg.dev/becpg-314807/becpg-docker:
 #   becpg-search-indexer:<_VERSION>                              and :latest
-#   becpg-opensearch:<_OPENSEARCH_VERSION>-<_VERSION>, e.g. 2.19.1-1.0.0, and :latest
+#   becpg-opensearch:<_OPENSEARCH_VERSION>-<_VERSION>, e.g. 2.19.9-1.0.2, and :latest
 # then scans both and fails on a vulnerability of a severity listed in _SCAN_FAIL_ON. The images are
 # already pushed when the scan fails: the build is red, and /becpg-post-release raises no channel on it.
 #
@@ -83,7 +83,7 @@ substitutions:
   _REGISTRY_PROJECT_ID: becpg-314807
   _DOCKER_REPO: europe-docker.pkg.dev/${_REGISTRY_PROJECT_ID}/becpg-docker
   _VERSION: 1.0.2
-  _OPENSEARCH_VERSION: 2.19.1
+  _OPENSEARCH_VERSION: 2.19.9
   _OPENSEARCH_TAG: ${_OPENSEARCH_VERSION}-${_VERSION}
   # Comma separated severities that fail the delivery (release-security-checklist: no critical vulnerability).
   _SCAN_FAIL_ON: CRITICAL

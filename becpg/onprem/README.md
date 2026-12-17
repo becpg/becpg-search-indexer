@@ -153,6 +153,6 @@ dcs exec becpg-opensearch curl -sf "http://localhost:9200/_cat/indices?v"
 - Les images `becpg-opensearch-slim` (`../images/opensearch-slim`) et `becpg-search-indexer`
   (`../images/indexer`) sont publiées par les builds du dépôt (`cloudbuild.yaml` sous le tag `master`,
   `cloudbuild.delivery.yaml` sur tag de release, `becpg-opensearch-slim` aussi sous la version d'OpenSearch,
-  par exemple `2.19.1`). Avant la première livraison, `BECPG_OPENSEARCH_IMAGE` et `BECPG_SEARCH_INDEXER_IMAGE`
+  par exemple `2.19.9`). Avant la première livraison, `BECPG_OPENSEARCH_IMAGE` et `BECPG_SEARCH_INDEXER_IMAGE`
   désignent une image construite localement.
 - Le contrôle de santé de l'indexeur suppose `curl` dans l'image de base Alfresco.

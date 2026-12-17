@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prints the OpenSearch version of becpg/images/opensearch/Dockerfile (the tag of its FROM line).
-# The becpg-opensearch image is tagged <OpenSearch version>-<release>, e.g. 2.19.1-1.0.0: the OpenSearch
+# The becpg-opensearch image is tagged <OpenSearch version>-<release>, e.g. 2.19.9-1.0.2: the OpenSearch
 # version stays readable in the becpg-saas channel, and each delivery gets its own immutable tag.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
