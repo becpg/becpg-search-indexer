@@ -100,3 +100,9 @@ previous beCPG release tag and the new one. The images of a release are `becpg-s
 * [ACS-13661] bump tomcat to 11.0.30 (#118)
 * [skip ci] Prepare next development version 5.11.0-A.7-SNAPSHOT
 
+
+## [ 1.0.1 ] - jeu. 17 déc 2026 17:34:12 CET
+
+* InProgress #35261 - [Setup] Drop the single-use m2 volume Cloud Build rejects in the delivery build
+* [skip ci][Release]: Update CHANGELOG.md for 1.0.0 release
+
