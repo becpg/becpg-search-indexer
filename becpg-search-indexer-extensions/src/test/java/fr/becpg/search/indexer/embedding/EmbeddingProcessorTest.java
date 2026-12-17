@@ -116,6 +116,26 @@ class EmbeddingProcessorTest {
     }
 
     @Test
+    void clearsTheVectorsOfADocumentThatLostItsTextWithoutCallingBecpgAi() throws IOException {
+        EntityTextSource source = (index, ids) -> Map.of();
+        EmbeddingProcessor repository = new EmbeddingProcessor(new EmbeddingProcessor.Parts(gateway, registrar, client,
+                new EmbeddingTextBuilder(List.of("cm:name"), 100), 2, null, source));
+        when(gateway.readKeywordFields(eq(INDEX), anyCollection(), anyCollection())).thenReturn(Map.of(
+                "vectorised", Map.of("emb_hash", List.of("old-hash"), "emb_model", List.of("model-1")),
+                "never-vectorised", Map.of()));
+
+        assertThat(repository.process(INDEX, List.of("vectorised", "never-vectorised"))).isEqualTo(1);
+
+        assertThat(sentTexts).isEmpty();
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Map<String, Object>>> documents = ArgumentCaptor.forClass(Map.class);
+        verify(gateway).partialUpdate(eq(INDEX), documents.capture());
+        assertThat(documents.getValue()).containsOnlyKeys("vectorised");
+        assertThat(documents.getValue().get("vectorised")).containsOnlyKeys("emb", "emb_aspects", "emb_model", "emb_hash").containsValue(null);
+        assertThat(documents.getValue().get("vectorised").values()).containsOnlyNulls();
+    }
+
+    @Test
     void writesOneVectorPerAspectNextToTheWholeOne() throws IOException {
         EntityTextSource source = (index, ids) -> Map.of("u1", new EntityTexts("whole", List.of(
                 new EntityTexts.AspectText("identity", "name"), new EntityTexts.AspectText("sensory", "creamy"))));

@@ -111,7 +111,8 @@ public class EmbeddingProcessor {
         Map<String, Map<String, List<String>>> states = parts.gateway().readKeywordFields(index, documentIds, STATE_FIELDS);
         Map<String, EntityTexts> texts = textSource.texts(index, documentIds);
         List<PendingText> pending = selectPending(states, texts);
-        if (pending.isEmpty()) {
+        Map<String, Map<String, Object>> documents = staleVectors(states, texts);
+        if (pending.isEmpty() && documents.isEmpty()) {
             return 0;
         }
         List<String> flat = new ArrayList<>();
@@ -119,13 +120,40 @@ public class EmbeddingProcessor {
             flat.add(text.texts().whole());
             text.texts().aspects().forEach(aspect -> flat.add(aspect.text()));
         }
-        List<float[]> vectors = embedAll(flat);
-        Map<String, Map<String, Object>> documents = documentsOf(pending, vectors, lastModel);
+        documents.putAll(documentsOf(pending, embedAll(flat), lastModel));
         parts.gateway().partialUpdate(index, documents);
         if (LOGGER.isDebugEnabled()) {
             LOGGER.debug("Wrote the vectors of {} documents, {} texts, model {}", documents.size(), flat.size(), lastModel);
         }
         return documents.size();
+    }
+
+    /**
+     * Clears the vectors of the documents that have some but no text any more: the repository gives no text to an entity
+     * that holds too little besides its name (its generic vector floods the k-NN rankings), and a vector that outlives its
+     * text keeps ranking an entity on what it no longer says.
+     *
+     * @param states the hash and model of the documents found, by id
+     * @param texts the texts of the documents that have some
+     * @return the vector fields to clear, by document id
+     */
+    Map<String, Map<String, Object>> staleVectors(Map<String, Map<String, List<String>>> states, Map<String, EntityTexts> texts) {
+        Map<String, Map<String, Object>> cleared = new LinkedHashMap<>();
+        for (Map.Entry<String, Map<String, List<String>>> state : states.entrySet()) {
+            if (!texts.containsKey(state.getKey()) && (firstOf(state.getValue().get(EmbeddingMappingBuilder.HASH_FIELD)) != null)) {
+                cleared.put(state.getKey(), clearedVectorFields());
+            }
+        }
+        return cleared;
+    }
+
+    private static Map<String, Object> clearedVectorFields() {
+        Map<String, Object> fields = new HashMap<>();
+        for (String field : List.of(EmbeddingMappingBuilder.VECTOR_FIELD, EmbeddingMappingBuilder.ASPECTS_FIELD, EmbeddingMappingBuilder.MODEL_FIELD,
+                EmbeddingMappingBuilder.HASH_FIELD)) {
+            fields.put(field, null);
+        }
+        return fields;
     }
 
     /**
