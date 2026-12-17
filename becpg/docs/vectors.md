@@ -90,7 +90,8 @@ a function (thickener, emulsifier, preservative...). The enriched text averages 
 fingerprint covers the whole text, so a renamed ingredient or hierarchy value reaches the vector of an entity at its
 next change or at the next backfill, not before.
 
-Multilingual properties are read as the upstream indexer stores them (one value, by locale priority). Associations and
+Multilingual properties hold every locale in the document (`MultilingualIndexingConfiguration`), the value of the
+preferred locale of `elasticsearch.localizedProperties.priority` first: the label reads that first value only. Associations and
 list values are not in the text: the document holds node references, not labels. Values are read from the document the
 upstream writers just indexed (one `mget`), never from the database.
 
