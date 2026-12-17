@@ -85,7 +85,7 @@ steps:
 substitutions:
   _REGISTRY_PROJECT_ID: becpg-314807
   _DOCKER_REPO: europe-docker.pkg.dev/${_REGISTRY_PROJECT_ID}/becpg-docker
-  _VERSION: 1.0.0
+  _VERSION: 1.0.1
   _OPENSEARCH_VERSION: 2.19.1
   _OPENSEARCH_TAG: ${_OPENSEARCH_VERSION}-${_VERSION}
   # Comma separated severities that fail the delivery (release-security-checklist: no critical vulnerability).
