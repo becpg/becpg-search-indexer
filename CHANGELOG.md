@@ -112,3 +112,14 @@ previous beCPG release tag and the new one. The images of a release are `becpg-s
 * InProgress #35261 - [Security] Patch the system packages of the indexer image and move OpenSearch to 2.19.9
 * [skip ci][Release]: Update CHANGELOG.md for 1.0.1 release
 
+
+## [ 1.0.3 ] - Fri Dec 18 09:56:26 CET 2026
+
+* InProgress #35261 - [Setup] Use scorecard-action 2.6.0, the 2.4.0 image is no longer pullable
+* InProgress #35261 - [Setup] Add CodeQL and Scorecards, keep Dependabot to security alerts
+* InProgress #35261 - [Setup] Build with mvn in the README, the repository has no wrapper
+* InProgress #35261 - [Setup] Prepare the public release: beCPG README and notice, English licensing and on-premise guide, public images after a clean scan, internal bench moved out
+* [Cleanup] Update dependencies of week 51 in becpg-search-indexer
+* [Cleanup] Fix SonarQube issues of week 51 in becpg-search-indexer
+* [skip ci][Release]: Update CHANGELOG.md for 1.0.2 release
+
