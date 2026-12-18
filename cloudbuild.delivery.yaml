@@ -44,6 +44,8 @@ steps:
       - -P
       - docker-image
       - -DskipTests
+      # failsafe 3.7 no longer skips the integration tests on -DskipTests alone
+      - -DskipITs
       - -Dmaven.buildNumber.skip=true
       - install
   - id: build-images
