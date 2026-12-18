@@ -123,3 +123,9 @@ previous beCPG release tag and the new one. The images of a release are `becpg-s
 * [Cleanup] Fix SonarQube issues of week 51 in becpg-search-indexer
 * [skip ci][Release]: Update CHANGELOG.md for 1.0.2 release
 
+
+## [ 1.0.4 ] - Fri Dec 18 10:07:08 CET 2026
+
+* InProgress #35261 - [Bug] Skip the integration tests in the delivery build, failsafe 3.7 ignores skipTests
+* [skip ci][Release]: Update CHANGELOG.md for 1.0.3 release
+
