@@ -129,3 +129,9 @@ previous beCPG release tag and the new one. The images of a release are `becpg-s
 * InProgress #35261 - [Bug] Skip the integration tests in the delivery build, failsafe 3.7 ignores skipTests
 * [skip ci][Release]: Update CHANGELOG.md for 1.0.3 release
 
+
+## [ 1.0.5 ] - Fri Dec 18 16:59:49 CET 2026
+
+* InProgress #35261 - [Feature] Keep the k-NN plugin in the cell OpenSearch image for the hybrid search
+* [skip ci][Release]: Update CHANGELOG.md for 1.0.4 release
+
