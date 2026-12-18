@@ -49,7 +49,7 @@ Versions are listed in [CHANGELOG.md](CHANGELOG.md).
 Java 21 and Maven, then Docker for the images:
 
 ```bash
-./mvnw -P docker-image install
+mvn -P docker-image install
 becpg/ci/build-images.sh <registry> <indexer tag> <opensearch tag>
 ```
 
