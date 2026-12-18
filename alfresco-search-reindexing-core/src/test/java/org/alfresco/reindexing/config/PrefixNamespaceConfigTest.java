@@ -86,6 +86,7 @@ class PrefixNamespaceConfigTest
         assertThat(mapper.getUriMapping("u1")).isNull();
     }
 
+    // beCPG: test of the unknown namespace resolver added by beCPG to PrefixNamespaceConfig
     @Test
     void anUnknownNamespaceIsAskedToTheResolverBeforeBeingDropped()
     {

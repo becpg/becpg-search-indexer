@@ -18,7 +18,7 @@ networks:
 
 services:
   becpg-opensearch:
-    image: ${BECPG_OPENSEARCH_IMAGE:-europe-docker.pkg.dev/becpg-314807/becpg-docker/becpg-opensearch-slim:2.19.9}
+    image: ${BECPG_OPENSEARCH_IMAGE:-europe-docker.pkg.dev/becpg-314807/becpg-docker-public/becpg-opensearch-slim:2.19.9}
     restart: unless-stopped
     environment:
       discovery.type: single-node
@@ -53,7 +53,7 @@ services:
       start_period: 2m
 
   becpg-search-indexer:
-    image: ${BECPG_SEARCH_INDEXER_IMAGE:-europe-docker.pkg.dev/becpg-314807/becpg-docker/becpg-search-indexer}:${BECPG_SEARCH_INDEXER_VERSION:?set BECPG_SEARCH_INDEXER_VERSION in .env}
+    image: ${BECPG_SEARCH_INDEXER_IMAGE:-europe-docker.pkg.dev/becpg-314807/becpg-docker-public/becpg-search-indexer}:${BECPG_SEARCH_INDEXER_VERSION:?set BECPG_SEARCH_INDEXER_VERSION in .env}
     # Also restarts while the repository schema does not exist yet (first start on an empty database).
     restart: unless-stopped
     depends_on:

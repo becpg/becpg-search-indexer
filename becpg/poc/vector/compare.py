@@ -87,10 +87,10 @@ def main():
         for i in range(TOP):
             cells = [describe(r[i][1]) if i < len(r) else "" for r in (lex, base, rich, hybrid)]
             print(f"| {i + 1} | " + " | ".join(c.replace("|", "/") for c in cells) + " |")
-        print(f"\n_{len(lex)} résultats plein texte (top {K})_\n")
+        print(f"\n_{len(lex)} full-text results (top {K})_\n")
     med = lambda xs: round(sorted(xs)[len(xs) // 2], 1)
-    print(f"Latences médianes (ms) : embedding de la requête {med(timings['embed'])}, plein texte {med(timings['lexical'])}, "
-          f"k-NN filtré {med(timings['knn'])}")
+    print(f"Median latencies (ms): query embedding {med(timings['embed'])}, full text {med(timings['lexical'])}, "
+          f"filtered k-NN {med(timings['knn'])}")
 
 
 if __name__ == "__main__":

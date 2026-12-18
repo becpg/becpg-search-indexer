@@ -32,6 +32,7 @@ import java.util.Locale;
 
 import org.junit.jupiter.api.Test;
 
+// beCPG: test added by beCPG for the locale parsing of AlfrescoNodeProcessor
 class AlfrescoNodeProcessorLocaleTest
 {
     @Test

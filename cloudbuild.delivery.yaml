@@ -1,11 +1,15 @@
 # Delivery build of becpg-search-indexer (#35261), trigger becpg-search-indexer-delivery on a release tag
 # pushed by release.sh (<major>.<minor>.<build>, e.g. 1.0.0).
 #
-# Publishes, in europe-docker.pkg.dev/becpg-314807/becpg-docker:
+# Publishes, in the private registry _DOCKER_REPO (beCPG cloud):
 #   becpg-search-indexer:<_VERSION>                              and :latest
 #   becpg-opensearch:<_OPENSEARCH_VERSION>-<_VERSION>, e.g. 2.19.9-1.0.2, and :latest
-# then scans both and fails on a vulnerability of a severity listed in _SCAN_FAIL_ON. The images are
+#   becpg-opensearch-slim:<_OPENSEARCH_VERSION>-<_VERSION>, :<_OPENSEARCH_VERSION> and :latest
+# then scans them and fails on a vulnerability of a severity listed in _SCAN_FAIL_ON. The images are
 # already pushed when the scan fails: the build is red, and /becpg-post-release raises no channel on it.
+# Only once the scan passes, the indexer and the slim OpenSearch (on-premise and community stacks) are
+# copied to the public registry _PUBLIC_DOCKER_REPO, readable without an account. becpg-opensearch (cloud
+# plugins) stays private.
 #
 # Nothing is deployed: /becpg-post-release raises LAST_SEARCH_INDEXER_VERSION and LAST_OPENSEARCH_VERSION
 # in becpg-saas (canary cells), /becpg-promote-stable their STABLE_ value.
@@ -30,7 +34,7 @@ steps:
           echo "becpg/images/opensearch/Dockerfile is on OpenSearch $${DOCKERFILE_OPENSEARCH}, _OPENSEARCH_VERSION is '${_OPENSEARCH_VERSION}'" >&2
           exit 1
         fi
-  # The tests ran in the CI of the commit and on bench-host before release.sh.
+  # The tests ran in the CI of the commit and locally before release.sh.
   - id: build
     name: maven:3.9-eclipse-temurin-21
     entrypoint: mvn
@@ -79,9 +83,26 @@ steps:
         becpg/ci/scan-image.sh ${_DOCKER_REPO}/becpg-search-indexer:${_VERSION} "${_SCAN_FAIL_ON}"
         becpg/ci/scan-image.sh ${_DOCKER_REPO}/becpg-opensearch:${_OPENSEARCH_TAG} "${_SCAN_FAIL_ON}"
         becpg/ci/scan-image.sh ${_DOCKER_REPO}/becpg-opensearch-slim:${_OPENSEARCH_TAG} "${_SCAN_FAIL_ON}"
+  # Public images only after a clean scan.
+  - id: publish-public
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        for tag in ${_VERSION} latest; do
+          docker tag ${_DOCKER_REPO}/becpg-search-indexer:${_VERSION} ${_PUBLIC_DOCKER_REPO}/becpg-search-indexer:$${tag}
+          docker push ${_PUBLIC_DOCKER_REPO}/becpg-search-indexer:$${tag}
+        done
+        for tag in ${_OPENSEARCH_TAG} ${_OPENSEARCH_VERSION} latest; do
+          docker tag ${_DOCKER_REPO}/becpg-opensearch-slim:${_OPENSEARCH_TAG} ${_PUBLIC_DOCKER_REPO}/becpg-opensearch-slim:$${tag}
+          docker push ${_PUBLIC_DOCKER_REPO}/becpg-opensearch-slim:$${tag}
+        done
 substitutions:
   _REGISTRY_PROJECT_ID: becpg-314807
   _DOCKER_REPO: europe-docker.pkg.dev/${_REGISTRY_PROJECT_ID}/becpg-docker
+  _PUBLIC_DOCKER_REPO: europe-docker.pkg.dev/${_REGISTRY_PROJECT_ID}/becpg-docker-public
   _VERSION: 1.0.3
   _OPENSEARCH_VERSION: 2.19.9
   _OPENSEARCH_TAG: ${_OPENSEARCH_VERSION}-${_VERSION}

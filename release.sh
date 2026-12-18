@@ -59,7 +59,7 @@ else
   echo "No previous tag found, listing the whole history"
   CHANGES=$(git log --no-merges --pretty="* %s" HEAD)
 fi
-CUR_CHANGE_DATE=$(date)
+CUR_CHANGE_DATE=$(LC_ALL=C date)
 
 git tag -a "${SCM_TAG}" -m "[Release] becpg-search-indexer ${SCM_TAG}"
 git push "${REMOTE}" "refs/tags/${SCM_TAG}"

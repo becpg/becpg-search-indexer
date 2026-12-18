@@ -2,7 +2,7 @@
 #
 # Build and unit tests, SonarQube analysis, then the two images, pushed under the moving tag master
 # and scanned. The integration tests (*IT, Testcontainers and Docker Compose) need a Docker daemon of
-# their own: they run before a release on bench-host, not here (-DskipITs).
+# their own: they run before a release, locally, not here (-DskipITs).
 #
 # Nothing is deployed: a cell takes the indexer from the LAST_/STABLE_SEARCH_INDEXER_VERSION channel of
 # becpg-saas, which only ever points at a release tag (cloudbuild.delivery.yaml).

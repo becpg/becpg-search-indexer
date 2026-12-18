@@ -1,103 +1,106 @@
-# Recherche OpenSearch sur site (#35261)
+# OpenSearch search on premise (#35261)
 
-`docker-compose.search.yml` ajoute la recherche OpenSearch à une installation beCPG sur site : un
-OpenSearch à faible mémoire et l'indexeur beCPG en mode mono-instance. Il se pose **à côté** du
-`docker-compose.yml` de beCPG et ne le modifie pas.
+`docker-compose.search.yml` adds the OpenSearch search to a beCPG installation on premise: a low-memory
+OpenSearch and the beCPG indexer in single-instance mode. It goes **next to** the beCPG `docker-compose.yml`
+and does not change it.
 
-| Service | Rôle | Exposition |
+| Service | Role | Exposure |
 |---|---|---|
-| `becpg-opensearch` | index de recherche, sans plugin (image `becpg-opensearch-slim`, construite depuis `../images/opensearch-slim`) | aucun port publié, réseau `internal` seulement |
-| `becpg-search-indexer` | lit la base beCPG et écrit l'index | interface d'administration sur `127.0.0.1:8095` seulement |
+| `becpg-opensearch` | search index, without plugins (image `becpg-opensearch-slim`, built from `../images/opensearch-slim`) | no published port, `internal` network only |
+| `becpg-search-indexer` | reads the beCPG database and writes the index | admin UI on `127.0.0.1:8095` only |
 
-OpenSearch n'a ni plugin de sécurité ni port publié : seuls les conteneurs du réseau `internal` de
-la pile beCPG le joignent. Ne jamais publier son port 9200.
+OpenSearch has neither the security plugin nor a published port: only the containers of the `internal` network
+of the beCPG stack reach it. Never publish its port 9200.
 
-## Budget mémoire
+Both images are public (`europe-docker.pkg.dev/becpg-314807/becpg-docker-public`): no account is needed to pull
+them.
 
-Mesuré sur le POC, une instance, pendant la campagne d'IT (datalists et fermetures indexées) :
+## Memory budget
 
-| Pile | Mémoire utilisée |
+Measured on the proof of concept, one instance, during the integration test campaign (data lists and closures
+indexed):
+
+| Stack | Memory used |
 |---|---|
-| OpenSearch + indexeur | **1,70 Gio** |
-| Solr (pour comparaison) | 1,54 Gio |
+| OpenSearch + indexer | **1.70 GiB** |
+| Solr (for comparison) | 1.54 GiB |
 
-Limites posées par défaut : 1536 Mio pour OpenSearch (tas de 1 Gio), 768 Mio pour l'indexeur
-(tas de 256 Mio), soit 2,3 Gio à réserver. Un tas de 768 Mio tient en mémoire (1,47 Gio) mais déclenche le disjoncteur d'OpenSearch sous charge (50 refus HTTP 429 pendant les IT, aucun avec 1 Gio). Les deux JVM rendent au système la mémoire native libérée
-(`TrimNativeHeapInterval`, `MALLOC_ARENA_MAX=2`). Pendant la bascule, Solr et OpenSearch tournent
-ensemble : prévoir les deux budgets jusqu'au retrait de Solr.
+Default limits: 1536 MiB for OpenSearch (1 GiB heap), 768 MiB for the indexer (256 MiB heap), so 2.3 GiB to
+reserve. A 768 MiB heap fits in memory (1.47 GiB) but trips the OpenSearch circuit breaker under load (50 HTTP
+429 refusals during the tests, none with 1 GiB). Both JVMs give the freed native memory back to the system
+(`TrimNativeHeapInterval`, `MALLOC_ARENA_MAX=2`). During the switch, Solr and OpenSearch run together: plan
+both budgets until Solr is removed.
 
-## Installation et bascule
+## Installation and switch
 
-Le dépôt crée l'index OpenSearch à son démarrage, et l'indexeur attend cet index : installation et
-bascule vont donc ensemble. Jusqu'à la fin de la première indexation, la recherche de beCPG est
-incomplète : basculer hors des heures ouvrées.
+The repository creates the OpenSearch index when it starts, and the indexer waits for that index: installing
+and switching go together. Until the first indexing ends, the beCPG search is incomplete: switch outside
+business hours.
 
-Dans le dossier de la pile beCPG (celui du `docker-compose.yml`) :
+In the folder of the beCPG stack (the one of `docker-compose.yml`):
 
-1. Copier `docker-compose.search.yml` dans ce dossier, et ajouter au `.env` de beCPG les lignes de
-   `.env.example`. Docker Compose ne lit que le `.env` du dossier du projet : elles ne peuvent pas
-   vivre dans un fichier à part. Générer les trois secrets par `openssl rand -hex 24`, renseigner
-   `BECPG_SEARCH_INDEXER_VERSION`. `BECPG_DB_USER`, `BECPG_DB_PWD` et `SOLR_SHARED_SECRET` sont
-   repris du `.env` existant. L'image beCPG de l'indexeur porte le pilote MySQL et les fichiers
-   beCPG qu'il lit (`becpg/images/indexer` de ce dépôt) : rien d'autre à déposer.
+1. Copy `docker-compose.search.yml` into this folder, and append the lines of `.env.example` to the beCPG
+   `.env`. Docker Compose only reads the `.env` of the project folder: they cannot live in a separate file.
+   Generate the three secrets with `openssl rand -hex 24` and set `BECPG_SEARCH_INDEXER_VERSION`.
+   `BECPG_DB_USER`, `BECPG_DB_PWD` and `SOLR_SHARED_SECRET` come from the existing `.env`. The beCPG image of
+   the indexer carries the MySQL driver and the beCPG files it reads (`becpg/images/indexer` of this
+   repository): nothing else to provide.
 
-2. Ajouter à `BECPG_EXTRA_PARAMS`, sur la même ligne, les options de la dernière ligne de
-   `.env.example`. Elles remplacent le sous-système `solr6` par `elasticsearch`, nomment l'index
-   `becpg`, activent la recherche exacte (`=champ:valeur`) sur les textes et gardent les points
-   d'accès de suivi Solr (`search.solrTrackingSupport.enabled=true`), dont l'indexeur lit les
-   modèles et qui laissent Solr à jour pour un retour arrière.
+2. Append to `BECPG_EXTRA_PARAMS`, on the same line, the options of the last line of `.env.example`. They
+   replace the `solr6` subsystem with `elasticsearch`, name the index `becpg`, enable the exact search
+   (`=field:value`) on texts and keep the Solr tracking endpoints (`search.solrTrackingSupport.enabled=true`),
+   whose models the indexer reads and which keep Solr up to date for a rollback.
 
-3. Vérifier la configuration fusionnée, puis démarrer : le dépôt redémarre avec ses nouvelles
-   options, OpenSearch et l'indexeur démarrent.
+3. Check the merged configuration, then start: the repository restarts with its new options, OpenSearch and
+   the indexer start.
 
    ```bash
    docker compose -f docker-compose.yml -f docker-compose.search.yml config -q
    docker compose -f docker-compose.yml -f docker-compose.search.yml up -d
    ```
 
-4. Suivre l'indexation dans l'interface d'administration (voir « Administration ») : la recherche
-   est complète quand le retard de l'instance tombe à zéro. Contrôler alors une recherche avancée
-   et une recherche par code dans beCPG.
+4. Follow the indexing in the admin UI (see "Administration"): the search is complete when the lag of the
+   instance drops to zero. Then check an advanced search and a search by code in beCPG.
 
-**Retour à Solr** : retirer les options de `BECPG_EXTRA_PARAMS` et relancer
-`docker compose -f docker-compose.yml -f docker-compose.search.yml up -d becpg`. Le service `solr`
-de beCPG continue de suivre le dépôt tant qu'il tourne : garder Solr pendant la période d'essai,
-puis l'arrêter (`docker compose stop solr`) et retirer le service une fois la bascule validée.
+**Back to Solr**: remove the options from `BECPG_EXTRA_PARAMS` and run
+`docker compose -f docker-compose.yml -f docker-compose.search.yml up -d becpg` again. The beCPG `solr` service
+keeps following the repository while it runs: keep Solr during the trial period, then stop it
+(`docker compose stop solr`) and remove the service once the switch is validated.
 
-## Réindexer
+## Reindexing
 
-Toutes les commandes se lancent depuis le dossier de beCPG. Raccourci utilisé ci-dessous :
+Every command runs from the beCPG folder. Shortcut used below:
 
 ```bash
 alias dcs='docker compose -f docker-compose.yml -f docker-compose.search.yml'
 ```
 
-**Sur place, sans coupure** : réécrit tous les nœuds pendant que le planificateur est en pause,
-l'index reste interrogeable. Depuis l'interface d'administration (compte `admin`, action
-`reindex-from`), ou, curl demandant le mot de passe `BECPG_SEARCH_ADMIN_PASSWORD` :
+**In place, without downtime**: rewrites every node while the scheduler is paused, the index stays
+searchable. From the admin UI (`admin` account, `reindex-from` action), or with curl, which asks for the
+`BECPG_SEARCH_ADMIN_PASSWORD` password:
 
 ```bash
 curl -sf -u admin -X POST -H 'Content-Type: application/json' \
   -d '{"action":"reindex-from","fromTime":1}' http://127.0.0.1:8095/becpg/api/v1/actions
 ```
 
-**À vide** (index abîmé, changement de mapping) : la recherche est incomplète jusqu'à la fin.
+**From empty** (damaged index, mapping change): the search is incomplete until the end.
 
 ```bash
 dcs stop becpg-search-indexer
 dcs exec becpg-opensearch curl -sf -X DELETE \
   "http://localhost:9200/becpg,becpg-archive,alfresco-reindex-state,alfresco-reindex-dead-letter"
-dcs restart becpg          # le dépôt recrée ses index
+dcs restart becpg          # the repository creates its indices again
 dcs start becpg-search-indexer
 ```
 
-## Sauvegarde : snapshots sur disque
+## Backup: snapshots on disk
 
-Les snapshots vont dans le volume `becpg_opensearch_snapshots`, ou dans le dossier de l'hôte
-désigné par `BECPG_SEARCH_SNAPSHOT_DIR` (de préférence sous le dossier déjà sauvegardé du serveur).
-L'image n'embarque pas Snapshot Management : la planification passe par la crontab de l'hôte.
+The snapshots go to the `becpg_opensearch_snapshots` volume, or to the host folder named by
+`BECPG_SEARCH_SNAPSHOT_DIR` (preferably under the folder the server already backs up). The image does not
+include Snapshot Management: the host crontab schedules them.
 
-Déclarer le dépôt de snapshots, une fois :
+Declare the snapshot repository, once:
 
 ```bash
 dcs exec becpg-opensearch curl -sf -X PUT http://localhost:9200/_snapshot/backup \
@@ -105,18 +108,17 @@ dcs exec becpg-opensearch curl -sf -X PUT http://localhost:9200/_snapshot/backup
   -d '{"type":"fs","settings":{"location":"/usr/share/opensearch/snapshots","compress":true}}'
 ```
 
-Snapshot quotidien et purge au-delà de 14 jours (crontab de l'utilisateur qui exploite la pile,
-`<dossier beCPG>` à remplacer) :
+Daily snapshot and removal after 14 days (crontab of the user who runs the stack, replace `<beCPG folder>`):
 
 ```cron
-30 2 * * * cd <dossier beCPG> && docker compose -f docker-compose.yml -f docker-compose.search.yml exec -T becpg-opensearch curl -sf -X PUT "http://localhost:9200/_snapshot/backup/becpg-$(date +\%F)?wait_for_completion=true" -H 'Content-Type: application/json' -d '{"indices":"*,-.*","include_global_state":false}' >/dev/null
-45 2 * * * cd <dossier beCPG> && docker compose -f docker-compose.yml -f docker-compose.search.yml exec -T becpg-opensearch curl -sf -X DELETE "http://localhost:9200/_snapshot/backup/becpg-$(date -d '14 days ago' +\%F)" >/dev/null
+30 2 * * * cd <beCPG folder> && docker compose -f docker-compose.yml -f docker-compose.search.yml exec -T becpg-opensearch curl -sf -X PUT "http://localhost:9200/_snapshot/backup/becpg-$(date +\%F)?wait_for_completion=true" -H 'Content-Type: application/json' -d '{"indices":"*,-.*","include_global_state":false}' >/dev/null
+45 2 * * * cd <beCPG folder> && docker compose -f docker-compose.yml -f docker-compose.search.yml exec -T becpg-opensearch curl -sf -X DELETE "http://localhost:9200/_snapshot/backup/becpg-$(date -d '14 days ago' +\%F)" >/dev/null
 ```
 
-Les index d'état de l'indexeur font partie du snapshot : restauré, l'indexeur reprend à la marque
-d'eau du snapshot et rattrape les transactions survenues depuis.
+The state indices of the indexer are part of the snapshot: once restored, the indexer resumes from the
+watermark of the snapshot and catches up with the transactions that happened since.
 
-**Restaurer** :
+**Restore**:
 
 ```bash
 dcs exec becpg-opensearch curl -sf "http://localhost:9200/_cat/snapshots/backup?v"
@@ -129,30 +131,25 @@ dcs exec becpg-opensearch curl -sf -X POST \
 dcs start becpg-search-indexer
 ```
 
-Si le snapshot a plus de 24 heures, réécrire ensuite depuis sa date (action `reindex-from` avec
-`fromTime` en millisecondes epoch) : l'indexeur ne remonte pas seul au-delà de 24 heures.
+If the snapshot is more than 24 hours old, rewrite from its date afterwards (`reindex-from` action with
+`fromTime` in epoch milliseconds): the indexer does not go back further than 24 hours on its own.
 
-Sans snapshot, une réindexation à vide redonne le même index, en plus long : la base de beCPG reste
-la source de vérité, la sauvegarde de la base suffit à reconstruire la recherche.
+Without a snapshot, a reindex from empty gives the same index, only slower: the beCPG database stays the source
+of truth, and its backup is enough to rebuild the search.
 
 ## Administration
 
-L'interface de l'indexeur écoute sur `http://127.0.0.1:8095/becpg-admin/` du serveur seulement.
-Depuis un poste : `ssh -L 8095:127.0.0.1:8095 <serveur>`, puis `http://localhost:8095/becpg-admin/`.
-Deux comptes : `read` (consultation) et `admin` (actions), mots de passe du `.env`.
+The indexer UI listens on `http://127.0.0.1:8095/becpg-admin/` of the server only. From a workstation:
+`ssh -L 8095:127.0.0.1:8095 <server>`, then `http://localhost:8095/becpg-admin/`. Two accounts: `read`
+(viewing) and `admin` (actions), with the passwords of the `.env`.
 
-État d'OpenSearch :
+OpenSearch state:
 
 ```bash
 dcs exec becpg-opensearch curl -sf "http://localhost:9200/_cluster/health?pretty"
 dcs exec becpg-opensearch curl -sf "http://localhost:9200/_cat/indices?v"
 ```
 
-## Points ouverts
+## Notes
 
-- Les images `becpg-opensearch-slim` (`../images/opensearch-slim`) et `becpg-search-indexer`
-  (`../images/indexer`) sont publiées par les builds du dépôt (`cloudbuild.yaml` sous le tag `master`,
-  `cloudbuild.delivery.yaml` sur tag de release, `becpg-opensearch-slim` aussi sous la version d'OpenSearch,
-  par exemple `2.19.9`). Avant la première livraison, `BECPG_OPENSEARCH_IMAGE` et `BECPG_SEARCH_INDEXER_IMAGE`
-  désignent une image construite localement.
-- Le contrôle de santé de l'indexeur suppose `curl` dans l'image de base Alfresco.
+- The health check of the indexer relies on `curl` in the Alfresco base image.

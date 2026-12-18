@@ -2,7 +2,7 @@
 
 beCPG releases of the indexer, newest last. Each block is written by `release.sh`: the commits between the
 previous beCPG release tag and the new one. The images of a release are `becpg-search-indexer:<version>` and
-`becpg-opensearch:<OpenSearch version>-<version>` (see `becpg/docs/delivery.md`).
+`becpg-opensearch:<OpenSearch version>-<version>` (see "Images" in `README.md`).
 
 ## [ 1.0.0 ] - jeu. 17 déc 2026 17:31:19 CET
 

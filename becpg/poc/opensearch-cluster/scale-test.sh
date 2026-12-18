@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Growing a cell from one node to three (#35261, docs/opensearch.md of becpg-saas, "Passer une cellule à trois
-# nœuds"): node 0 starts in single-node mode and holds an index, then restarts with the multi-node discovery
+# Growing a cell from one node to three (#35261, high availability section of the beCPG cloud documentation):
+# node 0 starts in single-node mode and holds an index, then restarts with the multi-node discovery
 # while nodes 1 and 2 join; the index must survive and get its replica. Destroys the bench volumes first.
 #
 #   BENCH_ADMIN_PASSWORD=... ./scale-test.sh
