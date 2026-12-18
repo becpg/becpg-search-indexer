@@ -7,7 +7,8 @@ updates:
       interval: "daily"
       time: "22:00"
       timezone: "Europe/London"
-    open-pull-requests-limit: 99
+    # beCPG: dependency updates come from the weekly Sonar review, Dependabot only raises security alerts
+    open-pull-requests-limit: 0
     allow:
       - dependency-type: "direct"
     ignore:
@@ -35,12 +36,14 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+    open-pull-requests-limit: 0
     groups:
       github-actions:
         patterns:
           - "*"
   - package-ecosystem: "docker"
     directory: "alfresco-elasticsearch-batch-indexing-distribution/src/main/resources/"
+    open-pull-requests-limit: 0
     schedule:
       interval: "daily"
       time: "22:00"

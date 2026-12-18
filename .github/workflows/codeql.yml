@@ -1,0 +1,36 @@
+# beCPG: code scanning of the beCPG fork (#35261). The upstream workflows (ci.yml, dependency-graph.yml) need the
+# Alfresco build infrastructure and are disabled in this repository; the build and tests run in Cloud Build.
+name: CodeQL
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  schedule:
+    - cron: '28 12 * * 4'
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (java)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: java-kotlin
+          # No build needed: the Alfresco parent needs its own Maven infrastructure to build here.
+          build-mode: none
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:java-kotlin
