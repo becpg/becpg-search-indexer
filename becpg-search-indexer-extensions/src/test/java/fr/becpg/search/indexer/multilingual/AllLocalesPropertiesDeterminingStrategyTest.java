@@ -24,6 +24,7 @@ package fr.becpg.search.indexer.multilingual;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,7 +45,7 @@ class AllLocalesPropertiesDeterminingStrategyTest {
         Map<String, Serializable> determined = strategy.determineProperties(Map.of(),
                 Map.of(CHARACT_NAME, Map.of("fr", "Allemagne", "en", "Germany", "de", "Deutschland")));
 
-        assertThat(determined.get(CHARACT_NAME)).isEqualTo(List.of("Germany", "Deutschland", "Allemagne"));
+        assertThat(determined).containsEntry(CHARACT_NAME, new ArrayList<>(List.of("Germany", "Deutschland", "Allemagne")));
     }
 
     @Test
@@ -52,7 +53,7 @@ class AllLocalesPropertiesDeterminingStrategyTest {
         Map<String, Serializable> determined = strategy.determineProperties(Map.of(),
                 Map.of(CHARACT_NAME, Map.of("fr", "Sel", "en", "Sel")));
 
-        assertThat(determined.get(CHARACT_NAME)).isEqualTo("Sel");
+        assertThat(determined).containsEntry(CHARACT_NAME, "Sel");
     }
 
     @Test
@@ -60,7 +61,7 @@ class AllLocalesPropertiesDeterminingStrategyTest {
         Map<String, Serializable> determined = strategy.determineProperties(Map.of(),
                 Map.of(CHARACT_NAME, Map.of("fr", "Allemagne", "en", " ")));
 
-        assertThat(determined.get(CHARACT_NAME)).isEqualTo("Allemagne");
+        assertThat(determined).containsEntry(CHARACT_NAME, "Allemagne");
     }
 
     @Test
